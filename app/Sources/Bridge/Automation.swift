@@ -1,11 +1,33 @@
 import SwiftUI
 
-/// Overview › Projects: every project (its ⋯ is the sidebar's `ProjectMenu`),
-/// then one project's own settings below the list.
-struct ProjectsView: View {
+/// A project's settings over the window, opened from its gear in the sidebar,
+/// its ⋯ menu or ⌘K; a click outside or Esc closes it. Nothing without one.
+struct ProjectSettingsHost: View {
     @Environment(AppModel.self) var model
 
-    /// What finds the page in ⌘K by what's on it.
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .top) {
+                if let id = model.projectSettings, let p = model.project(id) {
+                    T.shade.opacity(0.32).ignoresSafeArea().onTapGesture { model.projectSettings = nil }.transition(.opacity)
+                    ProjectSettingsSheet(project: p, maxHeight: max(240.z, geo.size.height - 220.z)).id(p.id).padding(.top, 80.z).transition(.opacity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .allowsHitTesting(model.projectSettings != nil)
+        .animation(M.snappy, value: model.projectSettings)
+    }
+}
+
+struct ProjectSettingsSheet: View {
+    @Environment(AppModel.self) var model
+    let project: Project
+    let maxHeight: CGFloat
+    /// The settings' own height: the scroll takes it, up to what the window leaves.
+    @StateObject private var content = Box<CGFloat>(0)
+
+    /// What finds a project's settings in ⌘K (the context project's) by what's on them.
     static let entries: [(title: String, words: String)] = [
         ("Project settings", "project settings agent model orchestrator workers github account linear team mcp servers"),
         ("Relay", "relay orchestrator outcomes approvals activity workers automation"),
@@ -14,48 +36,40 @@ struct ProjectsView: View {
     ]
 
     var body: some View {
-        VStack(spacing: 0) {
-            PageHeader(title: "Projects", subtitle: "\(model.projects.count)", icon: "folder") {
-                IconButton(icon: "plus", help: "Add a project") { model.addProject() }
-            }
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            Hairline()
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    list
-                    ProjectAutomation()
-                }
-                .padding(.horizontal, 32.z).padding(.top, 28.z).padding(.bottom, 8.z)
-                .frame(maxWidth: SettingsView.column.z, alignment: .leading)
-                .frame(maxWidth: .infinity)
+                ProjectAutomation(project: project).padding(.horizontal, 18.z).padding(.top, 18.z)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { content.v = $0 }
             }
             .scrollIndicators(.never)
+            .frame(height: min(content.v, maxHeight))
         }
+        .frame(width: 600.z)
+        .floatingPanel()
     }
 
-    var list: some View {
-        SSection(title: "All projects", detail: "Default holds sessions outside any repo") {
-            ForEach(model.projects) { p in row(p) }
-        }
-    }
-
-    func row(_ p: Project) -> some View {
-        SRow(title: p.name, detail: p.path, icon: AnyView(ProjectBadge(project: p, size: 24))) {
-            HStack(spacing: 6.z) {
-                Button("Open") { model.selectProject(p.id) }.buttonStyle(LButton(small: true))
-                    .help("Its latest chat, or its page, with its orchestrator")
-                MoreMenu(size: B.small) { ProjectMenu(project: p) }
+    var header: some View {
+        HStack(spacing: 10.z) {
+            ProjectBadge(project: project, size: 24)
+            VStack(alignment: .leading, spacing: 2.z) {
+                Text(project.name).font(T.ui(14, .semibold)).foregroundStyle(T.text).lineLimit(1)
+                Text(verbatim: project.path).font(T.ui(12)).foregroundStyle(T.text2).lineLimit(1).truncationMode(.middle)
             }
+            Spacer(minLength: 8.z)
+            IconButton(icon: "xmark", help: "Close") { model.projectSettings = nil }
         }
-        .contextMenu { ProjectMenu(project: p) }
+        .padding(.leading, 18.z).padding(.trailing, 12.z).padding(.vertical, 14.z)
     }
 }
 
-/// Projects, below the list: one project's settings (picked in the first
-/// section's header), then its Automation, how far its workers go on
+/// One project's settings, then its Automation, how far its workers go on
 /// their own (`agents`, `auto` on /api/projects). The server renders the enabled ones into
 /// each worker's prompt; auto-merge also makes a merge routine to relay.
 struct ProjectAutomation: View {
     @Environment(AppModel.self) var model
-    @StateObject private var picked = Box("default")
+    let project: Project
     /// Switches flipped here, shown until the server's copy catches up.
     @StateObject private var pending = Box([String: Bool]())
     /// The accounts `gh` is logged in to (`/api/github/accounts`), nil until read.
@@ -70,8 +84,6 @@ struct ProjectAutomation: View {
         ("decide", "Take small decisions", "Ask only for costly decisions.", false),
     ]
 
-    var project: Project? { model.projects.first { $0.id == picked.v } ?? model.projects.first }
-
     func value(_ p: Project, _ t: (key: String, title: String, detail: String, on: Bool)) -> Bool {
         if let v = pending.v["\(p.id).\(t.key)"] { return v }
         let j = p.j["auto"][t.key]
@@ -79,27 +91,24 @@ struct ProjectAutomation: View {
     }
 
     var body: some View {
-        if let p = project {
-            VStack(alignment: .leading, spacing: 0) {
-                SSection(title: "Project settings") {
-                    agentRows(p)
-                    identityRows(p)
-                    mcpRows(p)
-                } trailing: {
-                    SSelect(value: p.id, choices: model.projects.map { ($0.id, $0.name) }) { picked.v = $0 }
-                }
-                automation(p)
+        let p = project
+        VStack(alignment: .leading, spacing: 0) {
+            SSection(title: "Project settings") {
+                agentRows(p)
+                identityRows(p)
+                mcpRows(p)
             }
-            .onChange(of: model.projects) { pending.v = [:] }
-            .task(id: p.id) { if mcp.list(.claude, project: p.id).isNull { await mcp.load(.claude, project: p.id) } }
-            .task {
-                if let out = try? await API.get("/api/github/accounts") { accounts.v = out["accounts"].array }
-                if model.identity.isNull { await model.loadIdentity() }
-            }
-            .onReload { fresh in
-                _ = await mcp.load(.claude, project: p.id, refresh: fresh)
-                if let out = try? await API.get("/api/github/accounts\(fresh ? "?refresh=1" : "")") { accounts.v = out["accounts"].array }
-            }
+            automation(p)
+        }
+        .onChange(of: model.projects) { pending.v = [:] }
+        .task(id: p.id) { if mcp.list(.claude, project: p.id).isNull { await mcp.load(.claude, project: p.id) } }
+        .task {
+            if let out = try? await API.get("/api/github/accounts") { accounts.v = out["accounts"].array }
+            if model.identity.isNull { await model.loadIdentity() }
+        }
+        .onReload { fresh in
+            _ = await mcp.load(.claude, project: p.id, refresh: fresh)
+            if let out = try? await API.get("/api/github/accounts\(fresh ? "?refresh=1" : "")") { accounts.v = out["accounts"].array }
         }
     }
 

@@ -293,7 +293,7 @@ let statusLabels: [String: String] = [
 // MARK: - Routes
 
 enum Route: Hashable {
-    case home, inbox, slack, board, sessions, artifacts, pulls, linear, vercel, incidents, granola, datadog, modal, aws, memory, schedules, projects, usage, settings
+    case home, inbox, slack, board, sessions, artifacts, pulls, linear, vercel, incidents, granola, datadog, modal, aws, memory, schedules, usage, settings
     /// New task: the composer as its own page, like a fresh chat.
     case compose
     case session(String)

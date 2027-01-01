@@ -49,12 +49,12 @@ Settings › Agents lists the agents Bridge finds on your `PATH`, with their ver
 
 ## Find your way around
 
-- **Sidebar**: New task, Search, Home, Inbox, Sessions, Artifacts (every chart, diagram and write-up, by the chat that made it), Schedules, Memory, Projects, the feeds you connected, pinned chats, your projects with their chats, and Settings. A click on the Feeds or Pinned label folds it, as a project's chevron folds its chats; folded, Feeds keeps a red dot while one of them has something failing or waiting on you. The gauge at the bottom is your plan usage. Drag its right edge to make it wider or narrower (double-click the edge to reset it); Bridge remembers the width.
+- **Sidebar**: New task, Search, Home, Inbox, Sessions, Artifacts (every chart, diagram and write-up, by the chat that made it), Schedules, Memory, the feeds you connected, pinned chats, your projects with their chats, and Settings. A click on the Feeds or Pinned label folds it, as a project's chevron folds its chats; folded, Feeds keeps a red dot while one of them has something failing or waiting on you. The gauge at the bottom is your plan usage. Drag its right edge to make it wider or narrower (double-click the edge to reset it); Bridge remembers the width.
 - **Home**: what needs you, what's running, pull requests that are failing or waiting on your review, your Linear issues and the dev servers running on your Mac.
 - **Inbox**: questions and approvals waiting on you. See [Inbox and relay](inbox.md).
 - **Sessions**: every worker as a card on a board, or as a list.
 - **Memory**: notes agents propose for a project's memory, to approve, and each project's memory to read or edit. See [Projects and orchestrators](projects.md).
-- **Projects**: every project, and each one's settings: its agents, GitHub account, Linear team, MCP servers and automation. See [Projects and orchestrators](projects.md).
+- **Project settings**: the gear beside each project's New task button in the sidebar: its agents, GitHub account, Linear team, MCP servers and automation. See [Projects and orchestrators](projects.md).
 - **Orchestrator panel**: on the right, for the project you're in.
 - **Search** (`⌘K`): commands, chats, pull requests, issues and settings, and full-text search over every transcript.
 

@@ -32,7 +32,7 @@ Changes to `.env` (keys and overrides) apply when the server restarts: use **Sav
 ## GitHub shows nothing
 
 - Press **Log in** in Settings › Feeds › GitHub, which runs `gh auth login` in a terminal; the page fills in once you're signed in.
-- With several `gh` accounts, check what the GitHub page reads (All accounts, or one account, in its header) and the default in Settings › Feeds › GitHub. A project's workers use the account set in Overview › Projects.
+- With several `gh` accounts, check what the GitHub page reads (All accounts, or one account, in its header) and the default in Settings › Feeds › GitHub. A project's workers use the account set in Project settings, the gear by a project in the sidebar.
 - An organization with an IP allow list drops out of GitHub's search without an error when `gh` reaches GitHub from an address it doesn't allow. Bridge runs the `gh` your login shell runs, in its `PATH`'s order: if your allowed route is a `gh` wrapper, put its folder first on your shell's `PATH` (as you would for a terminal), then restart the server.
 
 ## An agent is missing or not signed in
@@ -42,10 +42,10 @@ Changes to `.env` (keys and overrides) apply when the server restarts: use **Sav
 
 ## A chat's pull request won't load
 
-The Details panel reads a chat's PR as its project's GitHub account (Overview › Projects), or, when the project has none, as each of gh's accounts in turn until one can see it, and says why when GitHub refuses:
+The Details panel reads a chat's PR as its project's GitHub account (Project settings), or, when the project has none, as each of gh's accounts in turn until one can see it, and says why when GitHub refuses:
 
 - **Can't see it**: that account has no access to the repo. Give the project an account that does, or log in to one with `gh auth login`.
-- **Isn't signed in to gh**: gh no longer holds the project's account. Run `gh auth login` for it, or pick another account in Overview › Projects. The same message stops a push, pull, fetch, pull request or new worktree in that project: Bridge never uses another account instead.
+- **Isn't signed in to gh**: gh no longer holds the project's account. Run `gh auth login` for it, or pick another account in Project settings. The same message stops a push, pull, fetch, pull request or new worktree in that project: Bridge never uses another account instead.
 - **IP allow list**: the organization only accepts requests from addresses it lists. If your allowed route is a `gh` wrapper, put its folder first on your login shell's `PATH`, then restart the server.
 
 ## A worker stopped
