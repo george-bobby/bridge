@@ -972,7 +972,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     // Claude's guess at your next prompt, after its result: kept on the reply (server/suggest.js).
     if (ev.type === "prompt_suggestion") {
       const text = suggest.tidy(ev.suggestion);
-      if (!text || !live || live.state !== "done") return;
+      if (!text || !live || live.state !== "done" || suggest.repeated(current(), text)) return;
       patch((m) => (m.suggestion = { text, by: { agent: "claude", model: m.model || "", ms: resultAt ? Date.now() - resultAt : 0 } }));
       bus.broadcast("suggestion", { runId, msgId, text });
       return;
