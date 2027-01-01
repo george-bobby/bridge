@@ -261,3 +261,63 @@ test("a model's NONE and quotes", () => {
   assert.equal(suggest.tidy("NONE"), "");
   assert.equal(suggest.tidy(' "rebase and push" '), "rebase and push");
 });
+
+const ASKED = "Start on the export ticket, spin up a worker and reassign it to me.";
+
+test("Claude's suggestion of a prompt already sent in the chat is dropped", async () => {
+  const id = chat();
+  suggest.setFocus([id]);
+  await turn(id, `${ASKED}\nstub:say=Started.`);
+  await turn(id, `stub:say=Worker is on it.\nstub:suggest=Ok, start on the export ticket then: spin up a worker and reassign it to me`);
+  const repeat = lastReply(id).id;
+  // The same process answers in order: once the next turn's lands, the first was heard.
+  await turn(id, "stub:say=Tests pass.\nstub:suggest=open the PR");
+  await until("the next one kept", () => lastReply(id).suggestion);
+  assert.equal(store.loadRun(id).messages.find((m) => m.id === repeat).suggestion, undefined);
+  assert.equal(lastReply(id).suggestion.text, "open the PR");
+  suggest.setFocus([]);
+});
+
+test("another agent's repeat is dropped, and its list of next steps feeds the next ask", async (t) => {
+  t.after(() => (process.env.STUB_SUGGEST = "push it and open the PR"));
+  const id = chat({ agent: "codex" });
+  suggest.setFocus([id]);
+  process.env.STUB_SUGGEST = `ok, start on the export ticket, spin up a worker and reassign it to me`;
+  let before = oneShots().length;
+  await turn(id, `${ASKED}\nstub:codexsay=Started.`);
+  await until("asked", () => oneShots().length === before + 1);
+  const first = lastReply(id).id;
+
+  // A JSON answer: its list is kept on the reply; a message already sent gives way to the first open step.
+  process.env.STUB_SUGGEST = '```json\n{"next": ["Reassign the export ticket to me and spin up a worker", "add a changelog line"], "message": "start on the export ticket, spin up a worker and reassign it to me"}\n```';
+  before = oneShots().length;
+  await turn(id, "stub:codexsay=The worker is on it.");
+  await until("kept", () => lastReply(id).suggestion);
+  assert.equal(store.loadRun(id).messages.find((m) => m.id === first).suggestion, undefined, "the plain repeat kept nothing");
+  assert.equal(lastReply(id).suggestion.text, "add a changelog line");
+  assert.deepEqual(lastReply(id).next, ["Reassign the export ticket to me and spin up a worker", "add a changelog line"]);
+
+  process.env.STUB_SUGGEST = '{"next": [], "message": "merge it"}';
+  await turn(id, "stub:codexsay=Added the line.");
+  await until("asked with the list", () => lastReply(id).suggestion);
+  const asked = oneShots().at(-1).oneshot;
+  assert.match(asked, /Open steps before this reply:\n- Reassign the export ticket to me and spin up a worker\n- add a changelog line/);
+  assert.match(asked, /never suggest these again/);
+  assert.equal(lastReply(id).suggestion.text, "merge it");
+  assert.deepEqual(lastReply(id).next, []);
+  suggest.setFocus([]);
+});
+
+test("a repeat is a long prompt said again; short follow-ups and other asks are not", () => {
+  const run = { messages: [{ role: "user", text: "Ok, start on 412 then. Spin up a worker and reassign the ticket to me." }, { role: "user", text: "Could you check why the nightly report wasn't posted today in the channel?" }, { role: "user", text: "run the tests" }] };
+  assert.equal(suggest.repeated(run, "Ok, keep it in Todo for now. Let's start on 412 then. Spin up a worker and reassign the ticket to me."), true);
+  assert.equal(suggest.repeated(run, "run the tests"), false, "too short to judge");
+  assert.equal(suggest.repeated(run, "posted it in the channel, check now"), false);
+  assert.equal(suggest.repeated(run, "open the PR for the retry fix and ask for review"), false);
+});
+
+test("a model's answer: JSON with its list, or plain text alone", () => {
+  assert.deepEqual(suggest.parse('{"next": ["a", 3, " b  c "], "message": "`go`"}'), { next: ["a", "b c"], text: "go" });
+  assert.deepEqual(suggest.parse("rebase and push"), { next: null, text: "rebase and push" });
+  assert.deepEqual(suggest.parse('{"next": [], "message": "NONE"}'), { next: [], text: "" });
+});
