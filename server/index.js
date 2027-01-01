@@ -1422,8 +1422,8 @@ async function handle(req, res) {
           return sendJson(res, 200, { ok: true, ...(await changes.activity(url.searchParams.get("url") || store.prLinks(run, meta)[0], { refresh: url.searchParams.get("refresh") === "1", account })) });
         }
         if (req.method === "GET" && verb === "changes") {
-          // The files it wrote outside the checkout, and the home the app shortens them to `~` by.
-          const written = env.demo ? require("./demo").written(id) : require("./written").list(run, { dir, id });
+          // The files it wrote outside the checkout (another worktree of its repo's labelled), and the home the app shortens them to `~` by.
+          const written = env.demo ? require("./demo").written(id) : require("./written").list(run, { dir, id, worktrees: await tasks.worktreeList(dir) });
           return sendJson(res, 200, { ok: true, ...(await changes.status(dir)), written, home: env.demo ? require("./customize").home() : os.homedir() });
         }
         if (req.method === "GET" && verb === "diff") return sendJson(res, 200, { ok: true, diff: await changes.diff(dir, url.searchParams.get("file")) });

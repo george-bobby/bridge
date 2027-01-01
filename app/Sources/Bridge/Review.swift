@@ -20,6 +20,9 @@ struct ChangesView: View {
     @StateObject private var message = Box("")
     @StateObject private var busy = Box("")
     @StateObject private var collapsed = Box(Set<String>())
+    /// Folders folded in the written files' trees (`~/…`, or relative to another worktree).
+    @StateObject private var outsideFolds = Box(Set<String>())
+    @AppStorage("changes.folds") private var foldsRaw = ""
     @StateObject private var failed = Box("")
     /// Snapshots (App.swift `changes-<ext>`): the written file with this extension opens first.
     @MainActor static var snapshotPick: String?
@@ -93,19 +96,59 @@ struct ChangesView: View {
         }
     }
 
-    /// What it wrote elsewhere, as a tree from `~`.
+    /// What it wrote elsewhere: in a checkout, a folding section for the rest
+    /// and one for each other worktree of the repo; a plain folder's whole list.
     var writtenList: some View {
         let s = status.v
-        let home = s["home"].string
-        let items = s["written"].array.map { f in JSON(any: ["path": Viewer.short(f["path"].string, home: home), "kind": f["kind"].string]) }
         return VStack(alignment: .leading, spacing: 0) {
-            if s["repo"].bool {
-                Text("Outside the checkout").font(T.ui(11, .semibold)).foregroundStyle(T.text3)
-                    .padding(.horizontal, 14.z).padding(.top, 12.z).padding(.bottom, 4.z)
+            ForEach(WrittenGroup.of(s["written"].array), id: \.key) { g in
+                if s["repo"].bool { writtenSection(g) } else { writtenTree(g) }
             }
-            ChangeList(files: items, selected: Viewer.short(picked.v, home: home), collapsed: collapsed, home: home) { pick(Viewer.full($0, home: home)) }
-                .padding(.vertical, 4.z)
         }
+    }
+
+    @ViewBuilder func writtenSection(_ g: WrittenGroup) -> some View {
+        let folded = isFolded(g.key)
+        FoldHeader(title: g.title, name: g.name, help: g.help(home: status.v["home"].string), count: g.files.count, folded: folded) { toggleFold(g.key) }
+        if !folded { writtenTree(g) }
+    }
+
+    /// Outside any worktree: a tree from `~`; in one: from its root.
+    func writtenTree(_ g: WrittenGroup) -> some View {
+        let home = status.v["home"].string
+        let root = g.tree["path"].string
+        let shown: (String) -> String = { root.isEmpty ? Viewer.short($0, home: home) : $0.hasPrefix(root + "/") ? String($0.dropFirst(root.count + 1)) : Viewer.short($0, home: home) }
+        let items = g.files.map { f in JSON(any: ["path": shown(f["path"].string), "kind": f["kind"].string]) }
+        return ChangeList(files: items, selected: shown(picked.v), collapsed: outsideFolds, root: root, home: root.isEmpty ? home : "") { p in
+            pick(root.isEmpty || p.hasPrefix("~") ? Viewer.full(p, home: home) : (root as NSString).appendingPathComponent(p))
+        }
+        .padding(.vertical, 4.z)
+    }
+
+    /// The sections you folded or unfolded, per chat ("<run>\t<section>\t1" for folded); the rest follow `isFolded`'s default.
+    var folds: [String: Bool] {
+        var out: [String: Bool] = [:]
+        for line in foldsRaw.split(separator: "\n") {
+            guard let tab = line.lastIndex(of: "\t") else { continue }
+            out[String(line[..<tab])] = line[line.index(after: tab)...] == "1"
+        }
+        return out
+    }
+
+    /// Folded unless you opened it, while the checkout has changes of its own:
+    /// those are what the tab is about. With none, open, so a chat that only
+    /// wrote elsewhere shows it.
+    func isFolded(_ key: String) -> Bool {
+        if Self.snapshotPick != nil { return false }
+        return folds["\(runId)\t\(key)"] ?? !status.v["files"].array.isEmpty
+    }
+
+    /// A chat that's gone drops out of the list.
+    func toggleFold(_ key: String) {
+        let known = Set(model.sessions.map(\.id))
+        var set = folds.filter { known.contains(String($0.key.prefix { $0 != "\t" })) }
+        set["\(runId)\t\(key)"] = !isFolded(key)
+        withAnimation(M.snappy) { foldsRaw = set.map { "\($0.key)\t\($0.value ? "1" : "0")" }.sorted().joined(separator: "\n") }
     }
 
     /// The written file's preview, or the git file's diff or preview.
@@ -234,6 +277,70 @@ struct ChangesView: View {
             busy.v = ""
             load()
         }
+    }
+}
+
+/// The written files by where they are: those outside any checkout of the
+/// repo first, then one group per other worktree (`worktree` from
+/// server/written.js), in the order the server listed them.
+struct WrittenGroup {
+    /// "outside", or the worktree's path.
+    let key: String
+    /// `{path, branch, main}`, or null outside.
+    let tree: JSON
+    var files: [JSON]
+
+    static func of(_ written: [JSON]) -> [WrittenGroup] {
+        var groups = [WrittenGroup(key: "outside", tree: .null, files: [])]
+        for f in written {
+            let key = f["worktree"]["path"].string
+            if key.isEmpty { groups[0].files.append(f) } else if let i = groups.firstIndex(where: { $0.key == key }) { groups[i].files.append(f) } else { groups.append(WrittenGroup(key: key, tree: f["worktree"], files: [f])) }
+        }
+        return groups.filter { !$0.files.isEmpty }
+    }
+
+    var title: String { tree.isNull ? "Outside the checkout" : tree["main"].bool ? "Main checkout" : "Another worktree" }
+    var name: String { tree.isNull ? "" : URL(fileURLWithPath: tree["path"].string).lastPathComponent }
+
+    func help(home: String) -> String {
+        if tree.isNull { return "Files the session wrote outside its git checkout" }
+        let at = Viewer.short(tree["path"].string, home: home)
+        return tree["branch"].string.isEmpty ? "\(at), detached" : "\(at), on branch \(tree["branch"].string)"
+    }
+}
+
+/// A folding section of the Changes list, VS Code's way: chevron, title and count.
+struct FoldHeader: View {
+    let title: String
+    var name = ""
+    var help = ""
+    let count: Int
+    let folded: Bool
+    let toggle: () -> Void
+    @StateObject private var hover = Box(false)
+
+    var body: some View {
+        Button(action: toggle) { label }
+            .buttonStyle(Pressable())
+            .hoverBox(hover)
+            .help(help)
+            .accessibilityValue(folded ? "Collapsed" : "Expanded")
+    }
+
+    var label: some View {
+        HStack(spacing: 5.z) {
+            Image(systemName: "chevron.right").font(T.ui(8.5, .bold)).foregroundStyle(T.text3)
+                .rotationEffect(.degrees(folded ? 0 : 90)).frame(width: 10.z)
+            Text(title.uppercased()).font(T.ui(10.5, .semibold)).tracking(0.4).foregroundStyle(T.text2).lineLimit(1).fixedSize()
+            if !name.isEmpty { Text(name).font(T.mono(11)).foregroundStyle(T.text2).lineLimit(1).truncationMode(.middle) }
+            Spacer(minLength: 4.z)
+            Text(verbatim: "\(count)").font(T.ui(10, .semibold)).foregroundStyle(T.text2)
+                .padding(.horizontal, 5.z).frame(minWidth: 16.z, minHeight: 16.z).background(Capsule().fill(T.selected))
+        }
+        .padding(.leading, 8.z).padding(.trailing, 10.z).frame(height: 28.z)
+        .background(hover.v ? T.hover : Color.clear)
+        .overlay(alignment: .top) { Hairline() }
+        .contentShape(Rectangle())
     }
 }
 

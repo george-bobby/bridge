@@ -2186,7 +2186,11 @@ const WRITTEN = {
   "Documents/apple-pay/launch.md": "# Apple Pay launch checklist\n\n1. Domain association file served from `/.well-known/` (#484).\n2. `wallets` flag at 10%, then 50%, then 100%.\n3. Rollout dashboard watches `checkout_wallet_offered` and `checkout_wallet_used`.\n\n| Stage | Traffic | Gate |\n| --- | --- | --- |\n| Pilot | 10% | Cancel rate under 2% |\n| Wide | 50% | No 3DS failures |\n| Full | 100% | Payments team sign-off |\n",
   "Desktop/wallet-events.csv": "day,offered,used\nMon,1840,212\nTue,1912,236\nWed,2051,279\n",
   "Documents/apple-pay/merchant_check.py": "\"\"\"Check the Apple Pay domain association file is served as Apple expects.\"\"\"\n\nimport sys\nimport urllib.request\n\nURL = \"https://storefront.dev/.well-known/apple-developer-merchantid-domain-association\"\n\n\ndef main() -> int:\n    with urllib.request.urlopen(URL, timeout=10) as r:\n        ok = r.status == 200 and len(r.read()) > 0\n    print(\"served\" if ok else \"missing\")\n    return 0 if ok else 1\n\n\nif __name__ == \"__main__\":\n    sys.exit(main())\n",
+  // In the rate-limit chat's worktree: another branch's checkout of the same repo, labelled as one.
+  "Development/storefront-worktrees/web-131-rate-limit-search/docs/analytics/events.md": "# Checkout events\n\n| Event | When |\n| --- | --- |\n| `checkout_wallet_offered` | The Apple Pay button renders |\n| `checkout_wallet_used` | A wallet payment is confirmed |\n",
+  "Development/storefront-worktrees/web-131-rate-limit-search/api/limits.py": "# Wallet confirmations share the search bucket's key prefix.\nWALLET_PREFIX = \"wallet:\"\n",
 };
+const WRITTEN_TREE = { dir: "Development/storefront-worktrees/web-131-rate-limit-search", branch: "alex/web-131-rate-limit-search" };
 
 function written(id) {
   if (id !== "t-241125-web-124-apple-pay") return [];
@@ -2197,7 +2201,8 @@ function written(id) {
       fs.mkdirSync(path.dirname(p), { recursive: true });
       fs.writeFileSync(p, text);
     }
-    return { path: p, kind: i === 1 ? "modified" : "added", size: Buffer.byteLength(text), mtime: now() - 600 * (i + 1) };
+    const tree = rel.startsWith(`${WRITTEN_TREE.dir}/`) ? { worktree: { path: path.join(h, WRITTEN_TREE.dir), branch: WRITTEN_TREE.branch, main: false } } : {};
+    return { path: p, kind: i === 1 ? "modified" : "added", size: Buffer.byteLength(text), mtime: now() - 600 * (i + 1), ...tree };
   });
 }
 

@@ -776,6 +776,22 @@ async function forkWorktree({ repo, branch, commit }) {
   return addWorktree(repo, branch, at, true);
 }
 
+/** `git worktree list` of the checkout at `dir` (any of its worktrees): `[{path, branch, head, main, detached?, prunable?}]`, the main checkout first. */
+async function worktreeList(dir) {
+  if (!dir || !fs.existsSync(path.join(dir, ".git"))) return [];
+  const out = await git(["worktree", "list", "--porcelain"], dir).catch(() => "");
+  const worktrees = [];
+  let cur = null;
+  for (const line of out.split("\n")) {
+    if (line.startsWith("worktree ")) worktrees.push((cur = { path: line.slice(9), branch: "", head: "", main: worktrees.length === 0 }));
+    else if (cur && line.startsWith("branch ")) cur.branch = line.slice(7).replace(/^refs\/heads\//, "");
+    else if (cur && line.startsWith("HEAD ")) cur.head = line.slice(5, 12);
+    else if (cur && line === "detached") cur.detached = true;
+    else if (cur && line.startsWith("prunable")) cur.prunable = true;
+  }
+  return worktrees;
+}
+
 /**
  * A repo's branches (local and remote, newest first) and its worktrees,
  * for the New task picker: start from any branch, or work in the main
@@ -783,21 +799,12 @@ async function forkWorktree({ repo, branch, commit }) {
  */
 async function branches(repo) {
   if (!repo || !path.isAbsolute(repo) || !fs.existsSync(path.join(repo, ".git"))) throw new Error(`not a git checkout: ${repo}`);
-  const [def, current, refs, wts] = await Promise.all([
+  const [def, current, refs, worktrees] = await Promise.all([
     defaultBranch(repo),
     git(["rev-parse", "--abbrev-ref", "HEAD"], repo).catch(() => ""),
     git(["for-each-ref", "--sort=-committerdate", "--count=400", "--format=%(refname)%09%(committerdate:unix)%09%(subject)", "refs/heads", "refs/remotes"], repo).catch(() => ""),
-    git(["worktree", "list", "--porcelain"], repo).catch(() => ""),
+    worktreeList(repo),
   ]);
-  const worktrees = [];
-  let cur = null;
-  for (const line of wts.split("\n")) {
-    if (line.startsWith("worktree ")) worktrees.push((cur = { path: line.slice(9), branch: "", head: "", main: worktrees.length === 0 }));
-    else if (cur && line.startsWith("branch ")) cur.branch = line.slice(7).replace(/^refs\/heads\//, "");
-    else if (cur && line.startsWith("HEAD ")) cur.head = line.slice(5, 12);
-    else if (cur && line === "detached") cur.detached = true;
-    else if (cur && line.startsWith("prunable")) cur.prunable = true;
-  }
   const inTree = new Map(worktrees.map((w) => [w.branch, w.path]));
   const list = [];
   const seen = new Set();
@@ -987,6 +994,7 @@ module.exports = {
   checkWorktree,
   createWorktree,
   branches,
+  worktreeList,
   copyIncludes,
   inspectWorktree,
   linkedWorktree,
