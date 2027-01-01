@@ -53,6 +53,7 @@ test("a failure is kept without a secret, a request's body or your home's path",
 test("a quoted secret goes whole, a message's lines never pass for frames, and only a real chat's id is kept", () => {
   assert.equal(errors.redact(`password="correct horse battery" then {"api_key": "a b\\"c d"} and secret='x y`), `password="[redacted]" then {"api_key": "[redacted]"} and secret='[redacted]'`);
   assert.equal(errors.redact(`password="first\nsecond" done`), `password="[redacted]" done`);
+  assert.equal(errors.redact(`password="first\\\nsecond" done`), `password="[redacted]" done`);
   assert.equal(errors.redact(`token="open ended\nnext line`), `token="[redacted]"\nnext line`);
   const body = new Error('bad body: {"note": "fine\n    at hunter77 (leak.js:1:1)"}');
   const entry = errors.record({ kind: "route", source: "POST /api/multiline", error: body });
