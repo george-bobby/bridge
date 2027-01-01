@@ -48,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         var list: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("artifacts", .artifacts), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("aws", .aws), ("inbox", .inbox)]
         // Inbox tabs: `inbox` (the first), `inbox-<tab>` for each after it.
         list += InboxTab.allCases.dropFirst().map { ("inbox-\($0.rawValue)", .inbox) }
-        list += [("memory", .memory), ("memory-project", .memory), ("schedules", .schedules), ("schedule-edit", .schedules), ("schedule-new", .schedules), ("projects", .projects), ("projects-agents", .projects), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("agents-updating", .settings), ("agents-restarting", .settings), ("agent-config", .settings), ("agent-config-error", .settings), ("agent-config-changed", .settings), ("settings-rules", .settings), ("settings-servers", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("settings-savers", .settings), ("servers-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-connect", .settings), ("connect-qr", .settings), ("settings-shortcuts", .settings), ("settings-docs", .settings), ("settings-changelog", .settings), ("restart", .settings), ("restart-owed", .settings)]
+        list += [("memory", .memory), ("memory-project", .memory), ("schedules", .schedules), ("schedule-edit", .schedules), ("schedule-new", .schedules), ("project-settings", .home), ("project-settings-agents", .home), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("agents-updating", .settings), ("agents-restarting", .settings), ("agent-config", .settings), ("agent-config-error", .settings), ("agent-config-changed", .settings), ("settings-rules", .settings), ("settings-servers", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("settings-savers", .settings), ("servers-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-connect", .settings), ("connect-qr", .settings), ("settings-shortcuts", .settings), ("settings-docs", .settings), ("settings-changelog", .settings), ("restart", .settings), ("restart-owed", .settings)]
         let routes = list
         let browser = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_URL"]
         Task { @MainActor in
@@ -209,7 +209,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 if name == "mcp-tools" || name == "mcp-add" { model.settingsPane = "servers" }
                 // Settings › Servers with the Workers' MCP picker open; Projects with the Workers' agent and model picker open.
                 if name == "servers-mcp" { model.settingsPane = "servers" }
-                if name == "projects-agents" || ComposerData.shared.snapshotOpen == "role-worker" { ComposerData.shared.snapshotOpen = name == "projects-agents" ? "role-worker" : "" }
+                // A project's settings over Home (the demo's last project), the second with the Workers' agent and model picker open.
+                model.projectSettings = name.hasPrefix("project-settings") ? model.projects.last?.id : nil
+                if name == "project-settings-agents" || ComposerData.shared.snapshotOpen == "role-worker" { ComposerData.shared.snapshotOpen = name == "project-settings-agents" ? "role-worker" : "" }
                 if name == "servers-mcp" || ComposerData.shared.snapshotOpen == "mcp-worker" { ComposerData.shared.snapshotOpen = name == "servers-mcp" ? "mcp-worker" : "" }
                 // Settings › Agents with Claude's config open in its editor (Config.swift `snapshot`).
                 if name.hasPrefix("agent-config") { model.settingsPane = "agents"; Task { await AgentConfigStore.shared.snapshot(name, model) } } else if AgentConfigStore.shared.open != nil { AgentConfigStore.shared.close() }
@@ -311,7 +313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 }
                 if let rep { try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png")) }
                 // A popover is a window of its own.
-                if name == "servers-mcp" || name == "tasks" || name.hasPrefix("watches") || name == "memory-type" || name == "projects-agents" {
+                if name == "servers-mcp" || name == "tasks" || name.hasPrefix("watches") || name == "memory-type" || name == "project-settings-agents" {
                     for w in NSApp.windows where w.isVisible && w.frame.width <= 800 {
                         guard let v = w.contentView?.superview ?? w.contentView, v.bounds.width > 200, let r = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { continue }
                         v.cacheDisplay(in: v.bounds, to: r)
@@ -494,7 +496,6 @@ let navOrder: [(label: String, icon: String, route: Route)] = [
     ("Schedules", "clock", .schedules),
     ("Usage", "gauge.with.dots.needle.50percent", .usage),
     ("Artifacts", ArtifactsView.icon, .artifacts),
-    ("Projects", "folder", .projects),
 ]
 
 /// The menus. Each item with a key is a `HotkeyItem`: the key is Settings ›
@@ -635,6 +636,7 @@ struct RootView: View {
         .overlay { if let a = model.archiveAsk { ArchiveSheet(ask: a).padding(.top, 120.z).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).transition(.opacity) } }
         .overlay { if let a = model.pairAsk { PairSheet(ask: a).padding(.top, 120.z).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).transition(.opacity) } }
         .overlay { ScheduleSheetHost() }
+        .overlay { ProjectSettingsHost() }
         .overlay(alignment: .bottom) { ToastView() }
         .overlay { if !model.connected && !model.everConnected { ConnectingView().transition(.opacity) } }
         .modifier(WalkthroughHost())
@@ -665,7 +667,6 @@ struct RootView: View {
         case .aws: AWSView()
         case .memory: MemoryView()
         case .schedules: SchedulesView()
-        case .projects: ProjectsView()
         case .settings: SettingsView()
         case .compose: ComposePage()
         case .session, .project, .git: ChatPage()

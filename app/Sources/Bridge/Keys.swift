@@ -23,9 +23,11 @@ import SwiftUI
         let keys = KeyMap.shared
         if keys.recording != nil { return keys.capture(e) }
         if Walkthrough.shared.key(e, model) { return true }
+        // Esc closes a project's settings, unless a popover over them (a titled window's key only) has it.
+        if model.projectSettings != nil, e.keyCode == 53, e.window?.styleMask.contains(.titled) ?? false { model.projectSettings = nil; return true }
         // Every hotkey holds ⌘, ⌃ or ⌥: plain typing never gets past here.
         guard !e.modifierFlags.isDisjoint(with: [.command, .control, .option]), e.window?.isKeyWindow ?? true, NSApp.modalWindow == nil,
-              !model.importOpen, model.mcpSheet == nil, model.archiveAsk == nil, let c = Combo(e) else { return false }
+              !model.importOpen, model.mcpSheet == nil, model.projectSettings == nil, model.archiveAsk == nil, let c = Combo(e) else { return false }
         let inPanel = ConsoleStore.shared.focused
         let inTerminal = e.window?.firstResponder is TerminalView
         for h in keys.hotkeys(for: c) {

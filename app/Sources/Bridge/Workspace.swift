@@ -36,7 +36,6 @@ struct Sidebar: View {
                     NavItem(icon: "book.closed", label: "Memory", route: .memory, count: model.memoryProposals.count)
                         .contextMenu { MemoryMenu() }
                         .tourAnchor("side.memory")
-                    NavItem(icon: "folder", label: "Projects", route: .projects)
 
                     sourcesGroup
                     pinnedGroup
@@ -316,6 +315,9 @@ struct ProjectSection: View {
                     Text(verbatim: "\(sessions.count)").font(T.ui(11.5)).foregroundStyle(T.text3)
                 }
                 // Memory, archived chats and the rest are in the right-click menu.
+                IconButton(icon: "gearshape", help: "\(project.name) settings", size: B.small, on: model.projectSettings == project.id) {
+                    model.projectSettings = project.id
+                }
                 IconButton(icon: "square.and.pencil", help: "New task in \(project.name)", size: B.small, on: model.route == .compose && model.composeProject == project.id) {
                     model.compose(in: project.id, direct: true)
                 }
@@ -393,6 +395,9 @@ struct ProjectMenu: View {
             Button { model.compose(in: project.id, direct: true) } label: { Label("New Task in \(project.name)…", systemImage: "square.and.pencil") }
             Button { model.openImport(into: project.id) } label: { Label("Import Chat…", systemImage: "square.and.arrow.down.on.square") }
             Button { model.showOrchestrator(project.id) } label: { Label("Ask the Orchestrator", systemImage: "point.3.connected.trianglepath.dotted") }
+        }
+        Section {
+            Button { model.projectSettings = project.id } label: { Label("Project Settings…", systemImage: "gearshape") }
         }
         Section {
             Button { model.openMemory(project.id) } label: { Label("Memory", systemImage: "book.closed") }

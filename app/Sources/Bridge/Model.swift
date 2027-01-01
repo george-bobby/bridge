@@ -578,6 +578,8 @@ final class AppModel {
     /// The Import a chat sheet (Import.swift), and the project it imports into.
     var importOpen = false
     var importProject = AppModel.rootId
+    /// The project whose settings float over the window (`ProjectSettingsHost`, Automation.swift).
+    var projectSettings: String? = nil
     /// The Memory page's tab: requests (every project's proposals) or
     /// memories (one project's). Arriving on the page shows requests.
     var memoryTab = "requests"

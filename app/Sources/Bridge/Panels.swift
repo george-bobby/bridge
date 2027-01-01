@@ -791,6 +791,7 @@ struct CommandPalette: View {
         for p in model.projects {
             all.append(PaletteItem(id: "o-\(p.id)", icon: sym("point.3.connected.trianglepath.dotted", T.purple), title: "Orchestrator · \(p.name)", group: "Go to", words: "project") { model.showOrchestrator(p.id) })
             all.append(PaletteItem(id: "n-\(p.id)", icon: sym("square.and.pencil"), title: "New task in \(p.name)") { model.compose(in: p.id) })
+            all.append(PaletteItem(id: "ps-\(p.id)", icon: sym("gearshape"), title: "Project settings · \(p.name)", words: "agents github linear mcp relay automation") { model.projectSettings = p.id })
         }
         all.append(PaletteItem(id: "schedule-new", icon: sym("clock"), title: "New schedule", words: "repeat cron timer daily weekly every hours recurring") { ScheduleStore.shared.new(project: model.contextProject ?? AppModel.rootId) })
         if case .session(let id) = model.route, !model.isOrchestratorRun(id) {
@@ -805,8 +806,8 @@ struct CommandPalette: View {
         for pr in model.openPulls + model.reviewPulls where model.sourceLive(.github) {
             all.append(PaletteItem(id: "p-\(pr.url)", icon: AnyView(PRStateIcon(pr: pr)), title: pr.title, detail: "\(pr.repoName)#\(pr.number)", group: "Pull requests") { openURL(pr.url) })
         }
-        for e in ProjectsView.entries {
-            all.append(PaletteItem(id: "projects-\(e.title)", icon: sym("folder"), title: e.title, words: "\(e.words) projects") { model.navigate(.projects) })
+        for e in ProjectSettingsSheet.entries {
+            all.append(PaletteItem(id: "projects-\(e.title)", icon: sym("gearshape"), title: e.title, words: "\(e.words) projects") { model.projectSettings = model.contextProject ?? AppModel.rootId })
         }
         for e in SettingEntry.all {
             all.append(PaletteItem(id: "set-\(e.pane.rawValue)-\(e.title)", icon: sym(e.pane.icon), title: e.title, group: "Settings", words: "\(e.words) \(e.pane.label.lowercased())") { model.openSettings(e.pane, query: e.query) })
