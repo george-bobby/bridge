@@ -26,6 +26,7 @@
  *   stub:poll=<seconds>       a short Bash call every 200ms for that long (a turn
  *                             polling CI in a loop), then end
  *   stub:limit                end with a usage-limit error (after any wait)
+ *   stub:devinlimit           (Devin) fail the prompt on a usage limit
  *   stub:exit                 die without a result
  *   stub:ask                  ask to run a ticket write (the guard's kind of prompt,
  *                             which waits for you in normal mode even on full access)
@@ -850,6 +851,11 @@ function devin() {
     update({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Ran ls", kind: "execute", rawInput: { command: "ls" }, _meta: { "cognition.ai/inferenceToolName": "exec" } });
     update({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed", content: [{ type: "content", content: { type: "text", text: "a.txt" } }] });
     words("Devin stub ");
+    // Its ACUs spent: the prompt fails in Devin's words.
+    if (d.devinlimit) {
+      steers = null;
+      return out({ jsonrpc: "2.0", id, error: { code: -32000, message: "You've hit your usage limit: this month's ACUs are spent" } });
+    }
     // Dies mid-turn, saying why on stderr as Devin logs it (an INFO line the
     // server leaves out, then the error), the error only after stdout has
     // closed: the order a loaded machine can deliver them in.

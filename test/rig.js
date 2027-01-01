@@ -20,7 +20,7 @@ const { spawn, execFileSync, spawnSync } = require("child_process");
 const scratch = require("./scratch");
 const { waitFor, initRepo } = scratch;
 
-module.exports = function rig(PORT, { tick = 300 } = {}) {
+module.exports = function rig(PORT, { tick = 300, env = {} } = {}) {
   const ROOT = path.join(__dirname, "..");
   const STUB = path.join(__dirname, "stub.js");
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-harness-")));
@@ -72,6 +72,7 @@ module.exports = function rig(PORT, { tick = 300 } = {}) {
     ANTHROPIC_API_KEY: "test-key",
     // A token in the developer's environment isn't one of the fake gh's accounts.
     GH_TOKEN: "",
+    ...env,
   };
 
   let server = null;

@@ -122,6 +122,8 @@ struct Project: Identifiable, Hashable {
     var relay: Bool { j["relay"].bool }
     /// With relay on, its workers' routine reports go to its orchestrator too (on unless set off).
     var reports: Bool { j["reports"].isNull || j["reports"].bool }
+    /// Its own failover switch, or nil when it follows Settings › Agents (server/failover.js).
+    var failover: Bool? { j["failover"].isNull ? nil : j["failover"].bool }
     /// Its Linear team set to None: no tickets, no issue affordances on its sessions.
     var noLinear: Bool { j["linear"].string == "none" }
     var shortPath: String { path.hasPrefix(NSHomeDirectory()) ? "~" + path.dropFirst(NSHomeDirectory().count) : path }

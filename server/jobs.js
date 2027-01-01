@@ -75,6 +75,7 @@ const suggest = require("./suggest");
 const { readJson, writeJson } = require("./text");
 const versions = require("./versions");
 const adaptive = require("./adaptive");
+const failover = require("./failover");
 const { events, pending, running, isRunning, reserved, retrying, awaitAgent, reserve, runningIds, activeTurns, sessionPids, activity, turns, awaitingIds, announceStart, waitingIds, pendingPermissions, liveAsks, pendingCount, briefingImport } = require("./live");
 const { ROOT, BRIDGE, WORKTREES, workingMode, startMode, agentMode, resolveWorkdir, permissionArgs, tuneOf, modeLine, roleOf, mcpPolicy, codexMcpOff, sessionSettings, guardCommand, fill, projectOf, systemPrompt, relayLine, relayOf, orchestratorRoster, rosterRows, lead, MCP_OFF, mcpLabel, routingLine, asksLine, mcpWaitMs, sessionEnv, terminalCommand } = require("./session");
 const { wire, writeLine, addLiveStep, flushLive } = require("./stream");
@@ -98,8 +99,14 @@ function launch(run, { prompt: ask, kind, config, label, sender }) {
   }
   const role = roleOf(run);
   let opts = store.jobOpts(config, run);
-  const adaptiveChoice = role === "orchestrator" && kind !== "compact" ? adaptive.choose(run, ask, { permissionMode: opts.permissionMode, fallback: opts }) : null;
+  let adaptiveChoice = role === "orchestrator" && kind !== "compact" ? adaptive.choose(run, ask, { permissionMode: opts.permissionMode, fallback: opts }) : null;
   if (adaptiveChoice) opts = { ...opts, ...adaptive.opts(adaptiveChoice) };
+  // Its agent nearly or fully spent: the turn starts on the next one (server/failover.js).
+  const moved = kind !== "compact" ? failover.before(run, opts, config) : null;
+  if (moved && moved.adaptive) {
+    adaptiveChoice = null;
+    opts = { ...opts, agent: moved.agent, agentModel: "", ...(moved.agent === "claude" ? { model: store.jobOpts(config, null).model } : {}) };
+  } else if (moved) opts = store.jobOpts(config, run);
   const turnPrompt = kind === "followup" ? lead(ask, modeLine(run, opts)) : ask;
   const workdir = resolveWorkdir(run);
   const model = opts.model || "opus";

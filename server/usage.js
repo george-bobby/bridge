@@ -431,4 +431,7 @@ const cached = () => {
   return providers.length ? { providers, at: Math.max(...providers.map((p) => p.fetchedAt || 0)) } : null;
 };
 
-module.exports = { all, cached, claudeCreds, claudeResult, cursorResult, devin, devinResult };
+/** One agent's reading (server/failover.js checks only the agent it would move to). */
+const provider = (id, { refresh = false } = {}) => (env.demo ? Promise.resolve(require("./demo").usage().providers.find((p) => p.id === id) || null) : one(id, refresh));
+
+module.exports = { all, cached, provider, claudeCreds, claudeResult, cursorResult, devin, devinResult };

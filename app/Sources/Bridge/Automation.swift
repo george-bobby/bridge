@@ -119,6 +119,7 @@ struct ProjectAutomation: View {
                 SToggle(on: Binding(get: { p.relay }, set: { v in Task { await model.setRelay(p.id, v) } }))
             }
             if p.relay { reportsRow(p) }
+            failoverRow(p)
             ForEach(Self.toggles, id: \.key) { t in
                 SRow(title: t.title, detail: t.detail) {
                     SToggle(on: Binding(get: { value(p, t) }, set: { v in
@@ -138,6 +139,17 @@ struct ProjectAutomation: View {
                 pending.v["\(p.id).reports"] = v
                 Task { await model.updateProject(p.id, ["reports": v]) }
             }))
+        }
+    }
+
+    /// Whether its chats move to another agent when theirs runs out of usage, or Settings' choice; its orchestrator always does.
+    func failoverRow(_ p: Project) -> some View {
+        let global = model.config["harness"]["failover"].bool
+        let value = p.failover.map { $0 ? "on" : "off" } ?? ""
+        return SRow(title: "Fail over when usage runs out", detail: "Workers move to the next agent in Settings › Agents; the orchestrator always does") {
+            SSelect(value: value, choices: [("", "Default (\(global ? "On" : "Off"))"), ("on", "On"), ("off", "Off")]) { v in
+                Task { await model.updateProject(p.id, ["failover": v.isEmpty ? NSNull() : v == "on"]) }
+            }
         }
     }
 

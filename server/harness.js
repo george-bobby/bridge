@@ -60,6 +60,7 @@ const chatStatus = require("./status");
 const naming = require("./naming");
 const whatStarted = require("./started");
 const plan = require("./plan");
+const failover = require("./failover");
 const { spawnTask, importChat, spawnSlack, startSlack, prepareSlack, spawnLinear } = require("./spawn");
 const { retryPlan, rewind, retry, fork, resume } = require("./rewind");
 const { cleanup, worktreeState, archive, autoArchive, safeCleanup } = require("./archive");
@@ -548,7 +549,17 @@ async function onJobEnd(e) {
   const failed = !!(result && result.failed);
   // A turn that ended well, or one you stopped, ends any retry waiting here.
   if (!failed || why === "stopped") forget(runId);
-  const passes = failed && why !== "stopped" && agents.transient(result);
+  const said = `${(result && result.error) || ""}\n${(result && result.text) || ""}\n${stderr || ""}`;
+  const limit = why !== "stopped" && !RATE.test(said) && LIMIT.test(said) && (!result || result.failed || why !== "closed");
+  const limitText = limit ? (said.match(new RegExp(`.{0,120}${LIMIT.source}.{0,120}`, "i")) || [said.trim().slice(-200)])[0] : "";
+  let passes = failed && why !== "stopped" && agents.transient(result);
+
+  // Out of usage, an orchestrator always goes on on another agent, where one can take over.
+  if (role === "orchestrator" && limit) {
+    if (await failsOver(runId, limitText)) return;
+    eventLine(runId, "outcome", `**usage-limit** · ${limitText}`);
+    passes = false;
+  }
 
   if (role === "orchestrator" || e.kind === "compact") {
     // Its failed turn goes again once its agent answers, ahead of what's queued.
@@ -578,9 +589,9 @@ async function onJobEnd(e) {
     return;
   }
 
-  const said = `${(result && result.error) || ""}\n${(result && result.text) || ""}\n${stderr || ""}`;
-  if (!RATE.test(said) && LIMIT.test(said) && (!result || result.failed || why !== "closed")) {
-    outcome(runId, "usage-limit", { text: (said.match(new RegExp(`.{0,120}${LIMIT.source}.{0,120}`, "i")) || [said.trim().slice(-200)])[0] });
+  if (limit) {
+    // Failover on: the turn goes on on another agent; else it waits for you, as the same agent would hit it again.
+    if (!(await failsOver(runId, limitText))) outcome(runId, "usage-limit", { text: limitText });
     return;
   }
 
@@ -752,6 +763,29 @@ function agentFailed(runId, result, { retry }) {
   else outcome(runId, "agent-error", { text, retry });
   // What waited for the retry goes now that there's none.
   if (!retry) jobs.drain(runId);
+}
+
+/**
+ * A turn that ended on its agent's usage limit, taken over by the next agent
+ * that can (server/failover.js) when the chat fails over: resumed there, its
+ * launch making the switch; what's queued stays behind it. False when it
+ * doesn't fail over or no agent can take over.
+ */
+async function failsOver(runId, text) {
+  const run = store.loadRun(runId);
+  const { agent, label } = failedAgent(runId);
+  const to = run && (await failover.after(run, agent));
+  if (!to) return false;
+  forget(runId);
+  const note = `${label} hit its usage limit (${oneLine(text, 200)}), so you now run on ${failover.label(to.agent)}`;
+  try {
+    if (projects.isOrchestrator(runId)) await resume(runId, { note });
+    else await relaunch(runId, `${note}.`, { event: false });
+    return true;
+  } catch (e) {
+    tasks.appendEvent({ taskId: runId, name: "failover-failed", text: e.message });
+    return false;
+  }
 }
 
 /** An orchestrator's chat started over (`/clear`, the app's Clear): no retry of what it held is left to run. */
