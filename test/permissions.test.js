@@ -8,6 +8,7 @@ const assert = require("node:assert");
 
 const PORT = 27700 + Math.floor(Math.random() * 198);
 const { REPO, startServer, stopServer, api, cliAs, waitFor, meta, statusIs, idle, relay, spawnTask, stubLines, argvOf, modeFlag, modeOf, relayLines, messagesOf } = require("./rig")(PORT);
+const CURSOR_ASKS = `askQuestion returns "skipped" at once here, but Alex answers it after your turn ends, as your next message: don't decide or act on what you asked; do only what doesn't depend on it, then end the turn.`;
 
 test("a permission ask reaches the dashboard and the answer reaches the worker", async () => {
   const t = await spawnTask("asky", "stub:ask\nstub:report=ready-for-review", { mode: "acceptEdits" });
@@ -291,6 +292,7 @@ test("Cursor's questions and plan, skipped headless, wait for you after its turn
   assert.match(s1.askedFor, /checksum/);
   assert.equal(meta(t.taskId).status, "needs-input");
   assert.equal(argvOf(t.taskId).length, 1, "no nudge, no turn of its own");
+  assert.ok(stubLines(t.taskId).find((l) => l.prompt != null).prompt.endsWith(`Alex approves or rejects it at the dashboard: once approved you build it straight away, so write the plan as something you are about to do. ${CURSOR_ASKS}`), "told its skipped askQuestion waits for you");
 
   // Nothing is answered for you: every question needs its answer, recommended or not, and approving isn't answering.
   const half = await api("POST", `/api/runs/${t.taskId}/answer`, { askId: p.id, behavior: "allow", answers: { storage: "A new table, filled as exports run (Recommended)" } });
@@ -320,6 +322,7 @@ test("Cursor's questions and plan, skipped headless, wait for you after its turn
   assert.match(said, /1\. Where should each exported file's checksum live\? \[storage\]\n {3}Answer: A new table, filled as exports run \(Recommended\)/);
   assert.match(said, /Answer: On their next export; and log the misses/);
   assert.match(said, /Don't build anything until I approve the plan/);
+  assert.ok(!said.includes(CURSOR_ASKS), "said once per session");
   const settled = (await runOf()).messages.filter((m) => m.role === "assistant").slice(-2)[0].steps;
   assert.deepEqual(settled.filter((x) => x.ask).map((x) => [x.name, x.ask.state]), [["askQuestion", "allowed"], ["createPlan", "cancelled"]], "the draft is set aside, not approved");
   assert.equal((await api("POST", `/api/runs/${t.taskId}/answer`, { askId: p.id, behavior: "allow", answers })).status, 409, "an old id finds nothing");
@@ -373,6 +376,7 @@ test("Cursor's questions: none recommended, a multi-select; a message you send i
   const rr = (await api("GET", `/api/runs/${r.taskId}`)).run;
   assert.equal(rr.pendingAsk, undefined, "nothing waits on you");
   assert.equal(rr.messages.find((m) => m.role === "assistant").steps.find((s) => s.name === "askQuestion").ask.state, "asked", "left as Cursor left it");
+  assert.ok(!stubLines(r.taskId).find((l) => l.prompt != null).prompt.includes(CURSOR_ASKS), "relay's Cursor decides for itself: not told to wait");
 });
 
 test("a Cursor turn that ends on its plan waits on it in any mode, Bypass too; one that builds after it doesn't; relay approves it, tagged, and the next turn builds", async (t0) => {
