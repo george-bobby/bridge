@@ -1202,13 +1202,7 @@ async function handle(req, res) {
           const after = store.jobOpts(store.readConfig(), store.loadRun(id));
           return sendJson(res, 200, { ok: true, agent: clean.agent, model: clean.agent === "claude" ? after.model || "" : after.agentModel || "", queued: jobs.isRunning(id) });
         }
-        const before = store.jobOpts(store.readConfig(), run).agent || "claude";
-        const mode = jobs.agentMode(run, before, clean.agent);
-        run.opts = { ...run.opts, agent: clean.agent, ...(mode ? { permissionMode: mode } : {}) };
-        if (clean.agent === "claude") {
-          delete run.opts.agentModel;
-          if (clean.agentModel) run.opts.model = clean.agentModel;
-        } else run.opts.agentModel = clean.agentModel || "";
+        const before = require("./failover").pin(run, clean.agent, clean.agentModel);
         const labels = { claude: "Claude", codex: "Codex", cursor: "Cursor", devin: "Devin" };
         const label = labels[clean.agent];
         const text = `Agent changed from ${labels[before]} to ${label}; ${jobs.isRunning(id) ? "the current turn will finish and " : ""}the next turn will use ${label}`;

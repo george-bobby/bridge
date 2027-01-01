@@ -22,7 +22,9 @@
  * the agent and model its orchestrator and its new workers run on, per role;
  * a role can instead adapt its model, or its agent and model, to each task.
  * An agent "" = Settings' default, a model "" = that agent's own
- * (store.jobOpts).
+ * (store.jobOpts). `failover` (stored only when set) overrides Settings'
+ * failover for its chats other than the orchestrator (server/failover.js):
+ * null in what the API returns when it follows Settings.
  */
 
 const fs = require("fs");
@@ -57,7 +59,7 @@ function rootDir() {
 const rootProject = () => {
   const r = rootPrefs();
   // The demo's fictional team shows a fictional folder until one is picked, never this Mac's home.
-  return { id: DEFAULT, name: r.name || "Default", path: env.demo && !r.path ? "/Users/you/Development" : rootDir(), root: true, auto: automation(r.auto), relay: r.relay === true, reports: r.reports !== false, agents: agentsOf(r.agents), mcp: r.mcp || {}, ...(r.github ? { github: r.github } : {}), ...(r.linear ? { linear: r.linear } : {}) };
+  return { id: DEFAULT, name: r.name || "Default", path: env.demo && !r.path ? "/Users/you/Development" : rootDir(), root: true, auto: automation(r.auto), relay: r.relay === true, reports: r.reports !== false, failover: failoverOf(r), agents: agentsOf(r.agents), mcp: r.mcp || {}, ...(r.github ? { github: r.github } : {}), ...(r.linear ? { linear: r.linear } : {}) };
 };
 
 const AGENTS = ["claude", "codex", "cursor", "devin"];
@@ -154,6 +156,16 @@ function applyRelay(target, patch) {
   else target.reports = false;
 }
 
+const failoverOf = (p) => (typeof p.failover === "boolean" ? p.failover : null);
+
+/** Failover on or off for the project's chats, or null to follow Settings, applied in place to the stored object. */
+function applyFailover(target, patch) {
+  if (patch.failover === undefined) return;
+  if (patch.failover !== null && typeof patch.failover !== "boolean") throw new Error("failover is true, false or null to follow Settings");
+  if (patch.failover === null) delete target.failover;
+  else target.failover = patch.failover;
+}
+
 /**
  * A project's GitHub account ({login, host, name, email}: the route checks it
  * with gh and fills the commit identity) and Linear team key ("WEB"). Empty
@@ -200,6 +212,7 @@ function updateRoot(patch) {
   if (patch.name !== undefined) next.name = String(patch.name).trim().slice(0, 60) || undefined;
   if (patch.auto !== undefined) next.auto = packAuto(next.auto, patch.auto);
   applyRelay(next, patch);
+  applyFailover(next, patch);
   applyAgents(next, patch);
   applyMcp(next, patch);
   applyIdentity(next, patch);
@@ -229,7 +242,7 @@ const write = (all) => writeJson(FILE, all);
 
 const folders = () => read().map((p) => `${p.id}\t${p.path}\t${p.linear === "none" ? "off" : ""}`).join("\n");
 
-const withAuto = (p) => ({ ...p, worktrees: worktrees(p), auto: automation(p.auto), relay: p.relay === true, reports: p.reports !== false, agents: agentsOf(p.agents), mcp: p.mcp || {} });
+const withAuto = (p) => ({ ...p, worktrees: worktrees(p), auto: automation(p.auto), relay: p.relay === true, reports: p.reports !== false, failover: failoverOf(p), agents: agentsOf(p.agents), mcp: p.mcp || {} });
 
 /** Default first, then every project: what the sidebar and pickers show. */
 const withRoot = () => [rootProject(), ...read().map(withAuto)];
@@ -260,6 +273,7 @@ function update(id, patch) {
   if (!p) throw new Error(`no such project: ${id}`);
   if (patch.name) p.name = String(patch.name).slice(0, 60);
   applyRelay(p, patch);
+  applyFailover(p, patch);
   applyAgents(p, patch);
   applyMcp(p, patch);
   applyIdentity(p, patch);

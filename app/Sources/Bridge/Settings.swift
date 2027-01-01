@@ -884,6 +884,7 @@ struct AgentSettings: View {
                 if q.isEmpty { UpgradeAllButtons() }
             }
             .task { await upgrades.load() }
+            FailoverSettings(q: q)
             DefaultsSettings(q: q)
         }
     }
@@ -926,6 +927,39 @@ struct AgentSettings: View {
             Chip(text: "Checking…")
         } else {
             Chip(text: "Not installed", dot: T.text3)
+        }
+    }
+}
+
+/// When a chat's agent runs out of usage (harness `failover`, `failoverOrder`; server/failover.js).
+struct FailoverSettings: View {
+    @Environment(AppModel.self) var model
+    let q: String
+
+    var order: [AgentKind] {
+        let saved = model.config["harness"]["failoverOrder"].array.compactMap { AgentKind(rawValue: $0.string) }
+        return saved + [AgentKind.claude, .cursor, .codex, .devin].filter { !saved.contains($0) }
+    }
+
+    var body: some View {
+        if Prefs.hit(q, "fail over failover usage limit runs out fallback order agents") {
+            SSection(title: "When usage runs out", detail: "Orchestrators always move to the next agent") {
+                SRow(title: "Fail over when usage runs out", detail: "Other chats move to the next agent too; each project can override this") {
+                    SToggle(on: Binding(get: { model.config["harness"]["failover"].bool }, set: { v in Task { await model.saveConfig(["harness": ["failover": v]]) } }))
+                }
+                orderRow
+            }
+        }
+    }
+
+    /// The order it tries, skipping the agent that ran out and any not signed in or nearly spent; a pick moves that agent first.
+    var orderRow: some View {
+        let now = order
+        return SRow(title: "Fallback order", detail: now.map(\.label).joined(separator: " → ")) {
+            SSelect(value: now[0].rawValue, choices: now.map { ($0.rawValue, "\($0.label) first") }) { v in
+                let next = [v] + now.map(\.rawValue).filter { $0 != v }
+                Task { await model.saveConfig(["harness": ["failoverOrder": next]]) }
+            }
         }
     }
 }

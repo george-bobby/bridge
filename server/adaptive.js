@@ -235,4 +235,4 @@ async function warm() {
   return warming;
 }
 
-module.exports = { MODES, difficultyOf, pick, effortPick, choose, effort, opts, event, setting, warm };
+module.exports = { MODES, difficultyOf, relevantWindows, pick, effortPick, choose, effort, opts, event, setting, warm };

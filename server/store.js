@@ -157,6 +157,9 @@ function jobOpts(config, run, { fresh = false } = {}) {
  * suggest        the composer's next-prompt suggestions (server/suggest.js)
  * paseoEnabled   the phone remote (Settings › Remote, server/paseo.js): off stops
  *                Bridge's Paseo daemon and plugin, and keeps them stopped across restarts
+ * failover       chats other than orchestrators move to another agent when theirs
+ *                runs out of usage (server/failover.js; a project can say otherwise)
+ * failoverOrder  the agents a chat fails over to, in order (every agent once)
  */
 const DEFAULT_HARNESS = {
   autoArchiveDays: 1, autoArchiveCleanup: false, policy: {},
@@ -164,6 +167,7 @@ const DEFAULT_HARNESS = {
   githubAccount: "", vercelHidden: [], awsHidden: [], awsRegions: [],
   artifactTeam: "", agentUpdates: true,
   suggest: true, paseoEnabled: true,
+  failover: false, failoverOrder: ["claude", "cursor", "codex", "devin"],
 };
 const MCP_ROLES = ["orchestrator", "worker"];
 
@@ -205,6 +209,9 @@ function sanitizeHarness(patch, base) {
   if (patch.suggest != null) out.suggest = Boolean(patch.suggest);
   // Settings › Remote: the phone remote (Paseo), off like the browser remote can be.
   if (patch.paseoEnabled != null) out.paseoEnabled = Boolean(patch.paseoEnabled);
+  // Settings › Agents › Fail over when usage runs out, and the order it tries.
+  if (patch.failover != null) out.failover = Boolean(patch.failover);
+  if (Array.isArray(patch.failoverOrder)) out.failoverOrder = require("./failover").normalize(patch.failoverOrder);
   if (patch.policy && typeof patch.policy === "object") {
     for (const k of POLICY_KEYS) if (patch.policy[k] === "ask" || patch.policy[k] === "allow") out.policy[k] = patch.policy[k];
   }
