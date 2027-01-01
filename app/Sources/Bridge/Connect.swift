@@ -193,7 +193,7 @@ struct ConnectSettings: View {
                     SRow(title: "Bridge plugin", detail: pluginDetail) { pluginStatus }
                 }
                 if Prefs.hit(q, "encrypted relay end-to-end connection remote network phone") {
-                    SRow(title: "Encrypted relay", detail: "Paseo can’t read your code or chats.") { relayStatus }
+                    SRow(title: "Encrypted relay", detail: "Paseo can’t read your code or chats") { relayStatus }
                 }
             }
         }
@@ -212,7 +212,7 @@ struct ConnectSettings: View {
     }
 
     var browser: some View {
-        SSection(title: "The Inbox in a browser", detail: "Read and reply on your Wi-Fi.") {
+        SSection(title: "The Inbox in a browser", detail: "Read and reply on your Wi-Fi") {
             if Prefs.hit(q, "browser inbox approvals page web wifi network mobile port message") {
                 SRow(title: "Browser Inbox", detail: pageDetail) { pageSwitch }
             }

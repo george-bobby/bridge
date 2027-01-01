@@ -459,7 +459,7 @@ struct PluginsSettings: View {
 
     var devinSection: some View {
         let j = data.v["devin"]
-        return SSection(title: "Devin", detail: "Use devin plugins install. Required plugins reinstall automatically.") {
+        return SSection(title: "Devin", detail: "Add them with devin plugins install; required ones reinstall themselves") {
             if q.isEmpty && j["plugins"].array.isEmpty { SRow(title: j["error"].nonEmpty == nil ? "No Devin plugins" : "Couldn't list plugins", detail: j["error"].nonEmpty ?? "devin plugins list shows none") { EmptyView() } }
             ForEach(hits(j["plugins"].array, "devin"), id: \.self) { p in
                 agentRow(p, agent: "devin", chips: p["blocked"].bool ? ["Blocked"] : [])

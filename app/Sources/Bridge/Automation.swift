@@ -77,11 +77,11 @@ struct ProjectAutomation: View {
     @ObservedObject private var mcp = MCPStore.shared
 
     static let toggles: [(key: String, title: String, detail: String, on: Bool)] = [
-        ("merge", "Merge PRs when green", "Requires passing CI and a mergeable PR. No admin override.", false),
+        ("merge", "Merge PRs when green", "Needs passing CI and a mergeable PR, never an admin merge", false),
         ("review", "Review PRs", "The review flow (/review where installed) after opening one", false),
         ("resolve", "Resolve review comments", "Fix the real ones and reply to every thread", false),
         ("rebase", "Rebase before every push", "Onto origin/main; off, only for conflicts", true),
-        ("decide", "Take small decisions", "Ask only for costly decisions.", false),
+        ("decide", "Take small decisions", "Ask only about costly ones", false),
     ]
 
     func value(_ p: Project, _ t: (key: String, title: String, detail: String, on: Bool)) -> Bool {
@@ -114,8 +114,8 @@ struct ProjectAutomation: View {
 
     /// Relay (also the orchestrator panel's switch), then what workers do without asking.
     func automation(_ p: Project) -> some View {
-        SSection(title: "Automation", detail: "What \(p.name)'s workers do without asking; Slack, Linear and new threads stay drafts") {
-            SRow(title: "Relay", detail: "The orchestrator handles routine approvals. See Inbox › Activity.") {
+        SSection(title: "Automation", detail: "What workers do without asking; Slack, Linear and new threads stay drafts") {
+            SRow(title: "Relay", detail: "The orchestrator takes routine approvals, logged in Inbox › Activity") {
                 SToggle(on: Binding(get: { p.relay }, set: { v in Task { await model.setRelay(p.id, v) } }))
             }
             if p.relay { reportsRow(p) }
@@ -133,7 +133,7 @@ struct ProjectAutomation: View {
     /// With relay on: whether a routine report (ready for review or a pushed follow-up, asking
     /// nothing) is an orchestrator turn. Off, it only notifies you; asks, blockers and errors still go.
     func reportsRow(_ p: Project) -> some View {
-        SRow(title: "Send completion reports to orchestrator", detail: "Each report costs a turn. When off, only questions, blockers and errors go through. You handle PRs unless auto-merge is on.") {
+        SRow(title: "Send completion reports to orchestrator", detail: "Each report costs a turn; off, only questions, blockers and errors go") {
             SToggle(on: Binding(get: { pending.v["\(p.id).reports"] ?? p.reports }, set: { v in
                 pending.v["\(p.id).reports"] = v
                 Task { await model.updateProject(p.id, ["reports": v]) }
@@ -200,9 +200,9 @@ struct ProjectAutomation: View {
 
     func githubDetail(_ p: Project) -> String {
         let login = p.j["github"]["login"].string
-        if login.isEmpty { return "Default: gh's active account and your Git settings. Pick one to use it in this project only." }
-        if githubMissing(p) { return "gh isn't signed in to \(login): pushes, pulls and PRs here stop until you run gh auth login." }
-        return "Commits, pushes, pulls, PRs and gh here run as \(login) only. gh's active account stays."
+        if login.isEmpty { return "Default is gh's active account; pick one for this project only" }
+        if githubMissing(p) { return "gh isn't signed in to \(login): Git and PRs here stop until you run gh auth login" }
+        return "Git and gh here run as \(login); gh's active account stays"
     }
 
     func githubChoices(_ p: Project) -> [(String, String)] {

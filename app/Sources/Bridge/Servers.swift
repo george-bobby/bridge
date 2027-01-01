@@ -620,9 +620,9 @@ struct AgentServers: View {
     func blurb(_ g: String) -> String {
         switch g {
         case "In this project": return "Checked into the repo; edit the file to change them"
-        case "From other tools": return "\(agent.label) also loads these from other tools' configs. Turning one off or editing it writes \(agent.label)'s own entry, so the change is \(agent.label)'s alone"
-        case "From plugins": return agent == .devin ? "Installed with Devin plugins. Turning one off adds an override to ~/.config/devin/mcp_config.json" : "Installed with \(agent.label) plugins"
-        case "claude.ai connectors": return "Connected on claude.ai. On/off applies to this project"
+        case "From other tools": return "From other tools' configs; a change here writes \(agent.label)'s own entry only"
+        case "From plugins": return agent == .devin ? "Installed with Devin plugins; turning one off overrides it in ~/.config/devin/mcp_config.json" : "Installed with \(agent.label) plugins"
+        case "claude.ai connectors": return "Connected on claude.ai; on or off applies to this project"
         default: return agent == .claude || agent == .cursor ? "Turning one off moves it out of \(agent.label)'s config until you turn it back on" : ""
         }
     }
