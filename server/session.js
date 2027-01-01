@@ -116,6 +116,9 @@ function resolveWorkdir(run) {
  *               approved into full access needs that on offer from the start
  *   manual      asks you before every tool call it isn't already allowed
  *   acceptEdits edits files freely; Bash still asks
+ *   auto        Claude Code's auto mode: its classifier runs routine calls
+ *               unasked and denies risky ones back to the model; what it
+ *               still asks comes here like any other prompt
  *   bypass...   full access, the default: the guard holds no write back, only
  *               its rails and Bridge's own API and data folder still refuse
  *
@@ -124,7 +127,7 @@ function resolveWorkdir(run) {
  */
 function permissionArgs(mode, after = "") {
   if (mode === "plan" && after === "bypassPermissions") return ["--permission-mode", mode, "--allow-dangerously-skip-permissions"];
-  if (["plan", "manual", "acceptEdits"].includes(mode)) return ["--permission-mode", mode];
+  if (["plan", "manual", "acceptEdits", "auto"].includes(mode)) return ["--permission-mode", mode];
   return ["--dangerously-skip-permissions"];
 }
 
@@ -150,6 +153,7 @@ function permissionRule(mode, on = false, agent = "claude") {
   if (on || agent === "cursor") return "";
   if (mode === "manual") return `You are in MANUAL MODE: whatever your mode doesn't already allow is put to ${env.slackUserName} at the dashboard before it runs. Expect to wait between steps; a denial's message usually says what to do instead.`;
   if (mode === "acceptEdits") return `You are in EDIT MODE: file edits are pre-approved; whatever else your mode doesn't already allow is put to ${env.slackUserName} at the dashboard before it runs.`;
+  if (mode === "auto") return `You are in AUTO MODE: your agent's safety check runs routine calls unasked; what it holds is refused (its reason says what to do instead) or put to ${env.slackUserName} at the dashboard.`;
   return "";
 }
 

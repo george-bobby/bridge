@@ -108,6 +108,30 @@ test("relay decides every prompt its workers raise, the ones you start too; off,
   assert.equal(logged().length, quiet, "relay off logs nothing");
 });
 
+test("Auto is Claude Code's auto mode and never Bypass: what it still asks waits for you with relay off, relay decides it with relay on but a Slack post", async (t0) => {
+  const auto = { opts: { permissionMode: "auto" } };
+  const transcript = async (id) => JSON.stringify((await api("GET", `/api/runs/${id}`)).run.messages);
+  const card = (t) => waitFor(async () => (await api("GET", "/api/inbox")).permissions.find((p) => p.runId === t.taskId), 15000, `${t.taskId}'s card`);
+  const off = await spawnTask("auto off", "stub:ask=rm\nstub:report=ready-for-review", auto);
+  const held = await card(off);
+  assert.equal(modeFlag(argvOf(off.taskId)[0]), "auto");
+  assert.equal((await api("POST", `/api/runs/${off.taskId}/answer`, { askId: held.askId, behavior: "deny", message: "keep it" })).ok, true);
+  await waitFor(statusIs(off.taskId, "ready-for-review"), 15000, "auto off report");
+
+  await relay(true);
+  t0.after(() => relay(false));
+  const on = await spawnTask("auto on", "stub:ask=own\nstub:report=ready-for-review", auto);
+  await waitFor(async () => /answer: allow"/.test(await transcript(on.taskId)), 15000, "relay allows it");
+  assert.equal(await modeOf(on.taskId), "auto", "asked for, so kept under relay");
+  const rm = await spawnTask("auto rm", "stub:ask=rm\nstub:report=ready-for-review", auto);
+  await waitFor(async () => /answer: deny \(.*deleting data is a hard limit/.test(await transcript(rm.taskId)), 15000, "a hard limit still refused");
+  const slack = await spawnTask("auto slack", "stub:ask=slack\nstub:report=ready-for-review", auto);
+  const post = await card(slack);
+  assert.equal(post.tool, "mcp__slack__slack_send_message", "a Slack post waits for you");
+  assert.equal((await api("POST", `/api/runs/${slack.taskId}/answer`, { askId: post.askId, behavior: "deny" })).ok, true);
+  await waitFor(statusIs(slack.taskId, "ready-for-review"), 15000, "auto slack report");
+});
+
 test("the Inbox's bulk actions: Approve All allows only Claude Code's own prompts, Deny All declines the rest, Answer All with Recommended takes the one recommended option", async () => {
   const transcript = async (id) => JSON.stringify((await api("GET", `/api/runs/${id}`)).run.messages);
   const answered = (id, re) => waitFor(async () => re.test(await transcript(id)), 15000, `${id} answered ${re}`);
@@ -229,6 +253,20 @@ test("relay off: a plan you approve builds in your default mode, this turn and t
   await waitFor(statusIs(back.taskId, "ready-for-review"), 15000);
   assert.match(JSON.stringify((await api("GET", `/api/runs/${back.taskId}`)).run.messages), /answer: deny \(smaller\)/);
   assert.equal(await modeOf(back.taskId), "plan", "nothing approved, nothing switched");
+
+  // Your default on Auto: an approved plan builds in Auto.
+  await api("POST", "/api/config", { followup: { permissionMode: "auto" } });
+  try {
+    const a = await spawnTask("my auto plan", "stub:ask=plan\nstub:report=ready-for-review", { opts: { permissionMode: "plan" } });
+    const ask3 = await waitFor(async () => (await api("GET", `/api/runs/${a.taskId}`)).run.pendingAsk, 10000, "the plan waits for you");
+    assert.ok(!argvOf(a.taskId)[0].includes("--allow-dangerously-skip-permissions"), "full access isn't on offer");
+    assert.equal((await api("POST", `/api/runs/${a.taskId}/answer`, { askId: ask3.id, behavior: "allow" })).ok, true);
+    await waitFor(statusIs(a.taskId, "ready-for-review"), 15000);
+    assert.match(JSON.stringify((await api("GET", `/api/runs/${a.taskId}`)).run.messages), /answer: allow mode: auto"/);
+    assert.equal(await modeOf(a.taskId), "auto");
+  } finally {
+    await api("POST", "/api/config", { followup: { permissionMode: "bypassPermissions" } });
+  }
 });
 
 test("Cursor's questions and plan, skipped headless, wait for you after its turn: answered once into its own session, approved, built", async () => {

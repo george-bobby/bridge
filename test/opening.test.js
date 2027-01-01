@@ -100,6 +100,9 @@ test("Bypass is said when a session hasn't heard it: its first turn, a change of
   await mode("acceptEdits");
   assert.match(await turn("edit this"), /^You are in EDIT MODE: .*\n\nedit this$/s);
   assert.match(await turn("edit more"), /^You are in EDIT MODE: /, "the narrower modes every turn");
+  await mode("auto");
+  assert.match(await turn("auto this"), /^You are in AUTO MODE: your agent's safety check runs routine calls unasked; .* put to Alex at the dashboard\.\n\nauto this$/s);
+  assert.match(await turn("auto more"), /^You are in AUTO MODE: /, "every turn, like the narrower modes");
   await mode("bypassPermissions");
   assert.equal(await turn("back"), `${BYPASS}\n\nback`, "back on Bypass: said again");
   assert.equal(await turn("still"), "still");

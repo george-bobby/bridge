@@ -42,12 +42,12 @@ const PATHS = {
  * defaults), validated here for all three callers: the defaults in
  * config.json, a chat's overrides and the argv server/jobs.js builds.
  */
-const PERMISSION_MODES = ["plan", "manual", "acceptEdits", "bypassPermissions"];
+const PERMISSION_MODES = ["plan", "manual", "acceptEdits", "auto", "bypassPermissions"];
 const EFFORT_LEVELS = ["", ...EFFORTS];
 
 const DEFAULT_JOB_OPTS = {
   model: "opus",
-  // How much the session may do unattended: plan, manual and acceptEdits hand
+  // How much the session may do unattended: plan, manual, acceptEdits and auto hand
   // it less rope, and their prompts reach you (the ask lifecycle in jobs.js).
   permissionMode: "bypassPermissions",
   // "" is the model's own default; anything else, the level the model offers
