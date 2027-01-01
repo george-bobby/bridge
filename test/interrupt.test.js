@@ -123,6 +123,11 @@ test("the orchestrator steers, queues or interrupts: each stored as the orchestr
   assert.match(as("one more thing").out, /^sent/);
   release(t.taskId);
   await waitFor(idle(t.taskId), 15000, "idle again");
+  // Retried, it is still the orchestrator's.
+  const solo = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").pop();
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/retry`, { message: solo.id })).started, true);
+  release(t.taskId);
+  await waitFor(idle(t.taskId), 15000, "idle after the retry");
   assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "and mine", mode: "steer" })).ok, true);
   release(t.taskId);
   await waitFor(idle(t.taskId), 15000, "idle at last");

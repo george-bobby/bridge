@@ -89,7 +89,7 @@ function retryPlan(run, id) {
   let cut = task ? i + 1 : i;
   // Follow-up retries put the marker immediately before the re-sent prompt.
   while (!task && msgs[cut - 1]?.phase === "retry") cut--;
-  return { cut, prompt: { text: m.parts ? jobs.together(m.parts) : m.text, role: m.role, parts: m.parts || null }, task, turn, later };
+  return { cut, prompt: { text: m.parts ? jobs.together(m.parts) : m.text, role: m.role, parts: m.parts || null, by: m.by || "" }, task, turn, later };
 }
 
 /** What a fork after message `id` (the end when none) starts from: `next` is the turn after it, whose checkpoint has the files as they were. */
@@ -154,7 +154,7 @@ async function retry(runId, { message, revert = false, note = "" } = {}) {
   store.appendMessage(run, { role: "event", phase: "retry", text: what, ...(note ? { auto: true } : {}) });
   store.saveRun(run);
   bus.broadcast("run-updated", { runId });
-  const out = jobs.startFollowup(runId, plan.prompt.text, { config, role: plan.prompt.role, label: "retry", parts: plan.prompt.parts });
+  const out = jobs.startFollowup(runId, plan.prompt.text, { config, role: plan.prompt.role, label: "retry", parts: plan.prompt.parts, by: plan.prompt.by });
   return { started: !(out && out.queued), queued: !!(out && out.queued) };
 }
 

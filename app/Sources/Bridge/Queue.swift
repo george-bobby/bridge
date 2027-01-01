@@ -84,11 +84,10 @@ enum SendKeys {
 
     static func key(_ m: SendMode, steers: Bool, last: SendMode) -> String { keys(m, steers: steers, last: last).first ?? "" }
 
-    /// A send mid-turn becomes ↩'s; a steer that only queues (Cursor) leaves a remembered steer be.
+    /// A send mid-turn becomes ↩'s; a steer that only queues (Cursor) isn't one picked, so it's not kept.
     @MainActor static func remember(_ m: SendMode, steers: Bool, in model: AppModel) {
-        let e = effective(m, steers: steers)
-        guard steers || e == .interrupt || model.sendMode != .steer else { return }
-        model.sendMode = e
+        guard steers || m != .steer else { return }
+        model.sendMode = m
     }
 
     static func help(live: Bool, steers: Bool, last: SendMode) -> String {
