@@ -84,14 +84,15 @@ The pickers under the message box set the chat's agent, model, thinking, fast mo
 - **Task tabs**: a subagent's or background command's output.
 - **Artifact tabs**: a chart, diagram, page or document the worker made, rendered and kept current as it edits it (see [Artifacts](artifacts.md)).
 
-`⌃Tab` and `⌃⇧Tab` step through the tabs; `⌘W` closes a browser, terminal, task or artifact tab. With more tabs than room, the ones you're not on show as icons.
+`⌃Tab` and `⌃⇧Tab` step through the tabs; `⌘W` closes a browser, terminal, task or artifact tab. With more tabs than room, the ones you're not on show as icons. Opening a page the chat already has in a browser tab goes to that tab.
 
 ## Split panes
 
 - `⌘\` splits the page. Drag a session from the sidebar, or a tab, onto a pane; `⌥`-click a session, or choose Open to the Side, to open it in a new pane.
-- Each pane has its own header and tabs. Minimize one to a strip, or close it (`⇧⌘W`).
+- A tab lives in one pane. Drag one to the side and it moves there, leaving the tab strip it came from; drag it back, or close its pane, and it returns. A pane that loses its last tab closes. Drag a pane's header to move the whole pane.
+- Each pane has its own header and tabs, with Open in, Pin to Sidebar and the chat's menu, as a single chat's header has (in a narrow pane they're in its menu). Two panes of the same chat side by side share one header across the top. Minimize one to a strip, or close it (`⇧⌘W`).
 - When the window can't give every pane room for a chat (a narrow window, a high zoom), the panes farthest from the one you're in show as strips until there's room; click one to bring it back.
-- A chat's Details sit folded under its pane: the strip shows its status, PR and issue, and a click (or `⌥⌘I`) unfolds them.
+- A chat's Details sit folded under its pane (under the first, when the chat is in two): the strip shows its status, PR and issue, and a click (or `⌥⌘I`) unfolds them.
 - `⌥⌘←` and `⌥⌘→` move between panes; keys act on the focused one.
 - Panes belong to the project you're in: they hold its chats, `⌘\` splits to the next of them, and another project's chat opens in that project's own panes instead (see [Projects and orchestrators](projects.md)). Your panes are kept per project, and come back when you switch back or start Bridge again.
 

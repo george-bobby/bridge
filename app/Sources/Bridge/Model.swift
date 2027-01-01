@@ -175,8 +175,11 @@ final class AppModel {
     /// chat; the focused one is the route's session and `chatTab`. They hold
     /// `panelProject`'s chats and no other project's (Layouts.swift).
     var panes: [Pane] = [Pane(run: "")] {
-        didSet { syncLayout() }
+        didSet { claimLeftTabs(oldValue); syncLayout() }
     }
+    /// The pane that last showed each of a chat's tabs (`run\ttab` to pane id):
+    /// side by side, a tab stays in that pane's strip and no other (`tabOwner`).
+    @ObservationIgnored var tabHomes: [String: String] = [:]
     var focusedPane = 0 {
         didSet { syncLayout() }
     }
@@ -520,11 +523,13 @@ final class AppModel {
     /// GET /api/share/targets per chat: where its artifacts can be shared, and their links.
     var shareTargets: [String: JSON] = [:]
 
+    /// A browser tab on `url`; one the chat already opened there comes to the front instead.
     func openBrowser(_ runId: String, url: String) {
+        if !url.isEmpty, let open = browserTabs[runId]?.first(where: { $0.url == url }) { return showTab("web-\(open.id)", of: runId) }
         let tab = BrowserTab(url: url)
         withAnimation(M.snappy) {
             browserTabs[runId, default: []].append(tab)
-            chatTab = "web-\(tab.id)"
+            showTab("web-\(tab.id)", of: runId)
         }
     }
 

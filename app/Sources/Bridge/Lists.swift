@@ -248,9 +248,9 @@ struct SessionMenu: View {
     /// In the chat's own ⋯ menu: no Open, Open to the Side or terminal (the
     /// tab strip's + has it), and no Stop (the composer's stop square, ⌘.).
     var inChat = false
-    /// The single chat's header shows the pin, Open in and Unarchive;
-    /// a split pane's ⋯ is their only home.
-    var ownHeader: Bool { inChat && !model.isSplit }
+    /// The header this ⋯ is in shows the pin, Open in and Unarchive itself
+    /// (the chat's, a pane's wide enough for them).
+    var ownHeader = false
 
     var body: some View {
         let s = session

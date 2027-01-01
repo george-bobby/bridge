@@ -44,21 +44,11 @@ import SwiftUI
 }
 
 extension AppModel {
-    /// The focused pane's tabs in strip order.
-    func tabKeys(of run: String) -> [String] {
-        var keys = ["chat", "changes"]
-        if terminalTabs.contains(run) { keys.append("term") }
-        keys += (browserTabs[run] ?? []).map { "web-\($0.id)" }
-        keys += (taskTabs[run] ?? []).map { "task-\($0)" }
-        keys += (artifactTabs[run] ?? []).map { "art-\($0)" }
-        return keys
-    }
-
-    /// ⌃Tab / ⌃⇧Tab: the next or previous tab of the focused pane, wrapping.
+    /// ⌃Tab / ⌃⇧Tab: the next or previous tab in the focused pane's strip, wrapping.
     @discardableResult func stepTab(_ delta: Int) -> Bool {
         guard isChatRoute, panes.indices.contains(focusedPane) else { return false }
         let p = panes[focusedPane]
-        let keys = tabKeys(of: p.run)
+        let keys = paneTabs(p)
         guard let i = keys.firstIndex(of: p.tab) else { return false }
         let next = keys[(i + delta + keys.count) % keys.count]
         showTab(next, of: p.run, in: isSplit ? p.id : nil)

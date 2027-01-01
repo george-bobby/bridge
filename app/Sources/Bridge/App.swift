@@ -65,7 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 pages.append(("collapsed", last.1))
                 if browser != nil { pages.append(("browser", last.1)) }
                 pages.append(("preview", last.1))
-                pages += [("split", last.1), ("split-details", last.1), ("split-wide", last.1), ("split4", last.1), ("project-layout", last.1), ("project-other", last.1), ("messages", last.1), ("messages-split", last.1), ("messages-list", last.1), ("quote", last.1), ("drop", last.1), ("terminal", last.1), ("console", last.1), ("task", last.1), ("task-live", last.1), ("task-bash", last.1), ("tasks", last.1), ("panel-collapsed", last.1), ("panel-narrow", last.1), ("split-props", last.1)]
+                pages += [("split", last.1), ("split-tabs", last.1), ("split-back", last.1), ("split-details", last.1), ("split-wide", last.1), ("split4", last.1), ("project-layout", last.1), ("project-other", last.1), ("messages", last.1), ("messages-split", last.1), ("messages-list", last.1), ("quote", last.1), ("drop", last.1), ("terminal", last.1), ("console", last.1), ("task", last.1), ("task-live", last.1), ("task-bash", last.1), ("tasks", last.1), ("panel-collapsed", last.1), ("panel-narrow", last.1), ("split-props", last.1)]
             }
             // A worker's Changes tree; a project's page with no chat open and its Source Control (the panel's Git).
             if let last = pages.first(where: { $0.0 == "chat" }) { pages.append(("changes", last.1)) }
@@ -132,7 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 if model.toolsInFull != full { model.toolsInFull = full }
                 // A fresh transcript, so the first fold to appear opens.
                 if name == "tools-open" { model.route = .home; try? await Task.sleep(nanoseconds: 300_000_000); ToolFold.snapshotOpen = true }
-                // The details drawer unfolded in the second of two panes.
+                // The details drawer asked for from the second of two panes of one chat: it unfolds under the first, once.
                 if name == "split-props", case .session(let id) = route { model.open(id); model.splitRight(); model.toggleDetails(model.panes.last?.id) }
                 if case .session(let id) = route { model.open(id) } else { model.route = route }
                 // Memory's Requests (memory-type: the newest request's type picker open, memory-type-pop.png); memory-project: Edit on the newest request, its project's Memories with it open (Default's without one).
@@ -142,6 +142,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 // The schedule sheet: the first schedule open, and a new task schedule.
                 ScheduleStore.shared.draft = name == "schedule-edit" ? ScheduleStore.shared.list.first.map { ScheduleDraft($0) } : name == "schedule-new" ? ScheduleDraft(project: model.projects.last?.id ?? AppModel.rootId) : nil
                 if name == "split" { model.splitRight(); model.splitRight() }
+                // A browser tab dragged from the chat's strip to its right, then an artifact dropped into that pane:
+                // each tab in one strip, the second pane sharing the first's title row.
+                // `split-back`: then both dragged back onto the chat's pane, which takes them, and the pane beside goes.
+                if name == "split-tabs" || name == "split-back", case .session(let id) = route {
+                    model.openBrowser(id, url: browser ?? "")
+                    if let a = model.artifacts(id).first { model.openArtifact(id, a.id) }
+                    model.showTab("chat", of: id)
+                    if let web = model.browserTabs[id]?.last, let first = model.panes.first {
+                        model.dropInPane(run: id, tab: "web-\(web.id)", at: first.id, edge: .trailing)
+                        if let a = model.artifactTabs[id]?.last, let beside = model.panes.last { model.dropInPane(run: id, tab: "art-\(a)", at: beside.id, edge: .center) }
+                        if name == "split-back" {
+                            model.dropInPane(run: id, tab: "web-\(web.id)", at: first.id, edge: .center)
+                            if let a = model.artifactTabs[id]?.last { model.dropInPane(run: id, tab: "art-\(a)", at: first.id, edge: .center) }
+                        }
+                    }
+                }
                 if name == "split4" { for _ in 0..<3 { model.splitRight() } }
                 // Two sessions side by side, the first with its details drawer.
                 if name == "split-details", case .session(let id) = route {
