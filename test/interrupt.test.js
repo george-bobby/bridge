@@ -48,6 +48,19 @@ test("you steer a message you queued from the strip: out of the queue, into the 
   assert.equal(all[0].state, "done", "the turn ran on");
 });
 
+test("the orchestrator's steer goes in headed as its own, and its echo still marks it read", async () => {
+  const t = await spawnTask("orchestrator steer read", "stub:wait=30\nstub:report=ready-for-review");
+  const orch = (await api("POST", `/api/projects/${(await api("GET", "/api/projects")).projects.find((p) => p.path === REPO).id}/orchestrator`, {})).runId;
+  await waitFor(waiting(t.taskId), 5000, "in its wait");
+  assert.match(cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "followup", t.taskId, "keep going").out, /^steered/);
+  await waitFor(() => stubLines(t.taskId).some((l) => l.prompt === "[from the orchestrator]\nkeep going"), 5000, "the steer written in");
+  release(t.taskId);
+  await waitFor(idle(t.taskId), 15000, "idle");
+  const all = await replies(t.taskId);
+  assert.equal(all.length, 1, "no turn of its own");
+  assert.deepEqual(all[0].steps.find((x) => x.kind === "steer"), { kind: "steer", text: "keep going", state: "read", by: orch });
+});
+
 test("a queued message steered in but refused goes back to the queue as it was: ahead of the rest, still the orchestrator's", async () => {
   const t = await spawnTask("codex refuses a queued one", "stub:wait=30\nstub:steerlate", { opts: { agent: "codex" } });
   const orch = (await api("POST", `/api/projects/${(await api("GET", "/api/projects")).projects.find((p) => p.path === REPO).id}/orchestrator`, {})).runId;
@@ -112,7 +125,7 @@ test("the orchestrator steers, queues or interrupts: each stored as the orchestr
   assert.match(as("--interrupt", "wrong file, fix server.js instead").out, /^interrupted: /);
   const prompts = () => stubLines(t.taskId).filter((l) => typeof l.prompt === "string").map((l) => l.prompt);
   await waitFor(() => prompts().length === 3, 15000, "the turn after the interrupt");
-  assert.deepEqual(prompts()[1], "mind the tests", "the steer, written in mid-turn");
+  assert.deepEqual(prompts()[1], "[from the orchestrator]\nmind the tests", "the steer, written in mid-turn, says whose it is");
   assert.equal(prompts()[2], "[from the orchestrator]\nwrong file, fix server.js instead\n\n---\n\n[from the orchestrator]\nthen open the PR");
   const [stopped, next] = await replies(t.taskId);
   assert.equal(stopped.state, "stopped", "the interrupted turn's reply stays");
@@ -123,14 +136,17 @@ test("the orchestrator steers, queues or interrupts: each stored as the orchestr
   assert.match(as("one more thing").out, /^sent/);
   release(t.taskId);
   await waitFor(idle(t.taskId), 15000, "idle again");
+  assert.equal(prompts().pop(), "[from the orchestrator]\none more thing");
   // Retried, it is still the orchestrator's.
   const solo = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").pop();
   assert.equal((await api("POST", `/api/runs/${t.taskId}/retry`, { message: solo.id })).started, true);
   release(t.taskId);
   await waitFor(idle(t.taskId), 15000, "idle after the retry");
+  assert.equal(prompts().pop(), "[from the orchestrator]\none more thing", "retried, still headed");
   assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "and mine", mode: "steer" })).ok, true);
   release(t.taskId);
   await waitFor(idle(t.taskId), 15000, "idle at last");
+  assert.equal(prompts().pop(), "and mine", "yours goes as you wrote it");
   const users = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").slice(1);
   assert.deepEqual(users.map((m) => [m.text, m.by || "", (m.parts || []).map((p) => p.by || "")]), [
     ["wrong file, fix server.js instead", "", [orch, orch]],

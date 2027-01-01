@@ -24,7 +24,7 @@ const adaptive = require("./adaptive");
 const artifacts = require("./artifacts");
 const { json, clip } = require("./text");
 const { events, pending, running, runningIds, awaitingIds, announceStart, NOT_PERMISSION, inboxChanged, pendingCount, askSummary, briefingImport } = require("./live");
-const { policyVerdict, covered, workingMode, tuneOf, modeLine, lead, routingLine, asksLine } = require("./session");
+const { policyVerdict, covered, workingMode, tuneOf, modeLine, lead, routingLine, asksLine, fromOrchestrator } = require("./session");
 
 let steerSeq = 0; // steers in the order they were sent, across chats and processes
 
@@ -777,9 +777,10 @@ function wire(child, runId, msgId, kind, gate = null) {
       // The orchestrator's when every record it carries is: mixed ones say who sent each in the text (jobs.together).
       const by = items && items.length && items.every((m) => m.by) ? items[0].by : "";
       const i = addStep({ kind: "steer", text, state: "sent", ...(by ? { by } : {}) });
-      owner.steers.push({ text, i, read: false, seq: ++steerSeq, items, by });
+      const said = fromOrchestrator(text, by);
+      owner.steers.push({ text, said, i, read: false, seq: ++steerSeq, items, by });
       // Behind the turn's own prompt, which waits for its checkpoint.
-      (owner.gate || Promise.resolve()).then(() => (owner.sendSteer ? owner.sendSteer(text) : writeLine(child, { type: "user", message: { role: "user", content: text } })));
+      (owner.gate || Promise.resolve()).then(() => (owner.sendSteer ? owner.sendSteer(said) : writeLine(child, { type: "user", message: { role: "user", content: said } })));
     };
   }
   /* Back to the queue, ahead of what's there (among other returns in the order
@@ -795,7 +796,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     queueChanged(runId);
   };
   const onEcho = (text) => {
-    const s = owner && (owner.steers || []).find((x) => !x.read && x.text === text);
+    const s = owner && (owner.steers || []).find((x) => !x.read && x.said === text);
     if (!s) return;
     s.read = true;
     clearTimeout(owner.linger);
@@ -979,7 +980,8 @@ function wire(child, runId, msgId, kind, gate = null) {
       owner.fresh = false;
       if (schedule) owner.schedule = schedule;
       if (owner.role !== "orchestrator") tasks.writeMeta(runId, { status: "working", lastStartAt: Math.floor(Date.now() / 1000) });
-      const said = lead(lead(lead(text, asksLine(role, text)), rule), routingLine(owner.role, role));
+      const ask = fromOrchestrator(text, by);
+      const said = lead(lead(lead(ask, asksLine(role, ask)), rule), routingLine(owner.role, role));
       (cp || Promise.resolve()).then(() => owner.sendTurn(said));
       announceStart();
       return reply;
@@ -1027,7 +1029,7 @@ function wire(child, runId, msgId, kind, gate = null) {
 
     // A steer Codex refused, its turn over first: not read, so it goes in as the next turn.
     if (ev.type === "system" && ev.subtype === "steer_refused") {
-      const s = owner && (owner.steers || []).find((x) => !x.read && x.text === ev.text);
+      const s = owner && (owner.steers || []).find((x) => !x.read && x.said === ev.text);
       if (!s) return;
       s.read = true;
       if (s.i >= 0) steerAt(s, "unread");

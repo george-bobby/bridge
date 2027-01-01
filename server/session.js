@@ -261,14 +261,15 @@ function projectOf(run) {
  */
 function automationBlock(project) {
   const a = projects.automation(project && project.auto);
+  const relay = !!project && project.relay === true;
   const lines = [
     a.review && "- Review: after opening the PR, run the repo's review flow (the `/review` skill where installed, else a careful self-review of the diff), fix what it finds and push.",
     a.resolve && "- Resolve: work every review thread on your PR: fix the real ones, reply briefly to all (like the `/resolve` skill).",
-    a.merge && "- Merge: when CI on the PR's latest head is green and it is mergeable, merge it yourself with `gh pr merge <n>` and a method the repo allows. Never `--admin`, never with a red or pending check.",
+    a.merge && !relay && "- Merge: when CI on the PR's latest head is green and it is mergeable, merge it yourself with `gh pr merge <n>` and a method the repo allows. Never `--admin`, never with a red or pending check.",
     a.decide && "- Small decisions: take your recommended option and list it under Open questions instead of asking; still ask for anything costly to reverse.",
     !a.rebase && "- Rebase: optional in this project; rebase onto `origin/main` only to resolve conflicts.",
     (a.review || a.resolve || a.merge) && "- Waiting: never sleep or poll for CI or a review. After pushing, update your report and end the turn: Bridge starts your next one when the PR's checks finish (a draft's only if they fail) or a review lands.",
-    project && project.relay === true && "- Relay: what's left of your PR's follow-through (CI to watch or re-run, a rebase, a merge) is the orchestrator's: list it under Notes, never For you.",
+    relay && "- Relay: your report goes to the orchestrator, which merges your PR once CI is green: never merge it or tell {{USER}} to. What's left of its follow-through (CI to watch or re-run, a rebase, the merge) goes under Notes, never For you.",
   ].filter(Boolean);
   if (!lines.length) return "";
   const outward = project && project.linear === "none" ? "Slack or new threads" : "Slack, Linear or new threads";
@@ -379,12 +380,15 @@ const routingLine = (role, sender) =>
 
 // A long message (dictated, it's often several asks in one): each goes on the chat's task list (server/plan.js).
 const ASKS_LINE = "(Bridge: list each separate ask in this message as a task-list item first.)";
+// The orchestrator's message says whose it is, alone as among others (jobs.js `together`): unmarked, the agent takes it for yours.
+const FROM_ORCHESTRATOR = "[from the orchestrator]\n";
+const fromOrchestrator = (text, by) => (by && !String(text).startsWith(FROM_ORCHESTRATOR) ? FROM_ORCHESTRATOR + text : text);
 // Queued messages sent together (jobs.js `together`) are judged each on its own, without their `[from …]` lines; the orchestrator's among them aren't yours.
 const asksLine = (sender, text) => {
   const s = String(text || "");
   if (sender !== "user" || /^\/[\w:.-]+/.test(s)) return "";
   const long = (part) => part.length > 280 || part.split("\n").filter((l) => l.trim()).length >= 3;
-  const parts = s.split("\n\n---\n\n").filter((part) => !part.startsWith("[from the orchestrator]\n"));
+  const parts = s.split("\n\n---\n\n").filter((part) => !part.startsWith(FROM_ORCHESTRATOR));
   return parts.some((part) => long(part.replace(/^\[from [^\]\n]+\]\n/, ""))) ? ASKS_LINE : "";
 };
 
@@ -538,6 +542,8 @@ module.exports = {
   mcpLabel,
   routingLine,
   asksLine,
+  FROM_ORCHESTRATOR,
+  fromOrchestrator,
   mcpWaitMs,
   sessionEnv,
   terminalCommand,

@@ -84,6 +84,16 @@ test("a worker opens on its brief, no pipeline text; a plan-mode worker is told 
   await waitFor(idle(plan.taskId), 15000, "plan worker idle");
 });
 
+test("a worker its orchestrator spawned hears whose brief it reads: its \"I\" is the orchestrator, not you", async () => {
+  const project = (await api("GET", "/api/projects")).projects.find((p) => p.path === REPO) || (await api("POST", "/api/projects", { path: REPO })).project;
+  const orch = (await api("POST", `/api/projects/${project.id}/orchestrator`, {})).runId;
+  const t = await api("POST", "/api/tasks", { repo: REPO, title: "from the lead", brief: "Open the PR. I merge.\nstub:report=ready-for-review", by: orch });
+  assert.equal(t.ok, true, t.error);
+  const brief = path.join(DATA, "tasks", t.taskId, "brief.md");
+  assert.equal(await promptOf(t.taskId), `Read ${brief} (the orchestrator wrote it) and begin.\n\n## Bridge\n- You are on BYPASS PERMISSIONS: nothing waits for Alex's OK, outward writes included; your own judgment decides.`);
+  await waitFor(idle(t.taskId), 15000, "worker idle");
+});
+
 test("Bypass is said when a session hasn't heard it: its first turn, a change of mode, a compaction; the other modes every turn", async () => {
   const BYPASS = "You are on BYPASS PERMISSIONS: nothing waits for Alex's OK, outward writes included; your own judgment decides.";
   const t = await spawnTask("bypass said", "Say it once.\nstub:report=ready-for-review");

@@ -55,9 +55,20 @@ function look(pr, was) {
   return { seen, news };
 }
 
-/** The message a wake sends (`woke`: [{ pr, news }], one per PR with news): what happened, and what to do. */
-function text(woke) {
-  return `[harness] ${woke.map((w) => `PR #${w.pr.number}: ${w.news.join("; ")}`).join("; ")}. Carry on toward your definition of done in this turn (fix, answer, merge, the next step you named); end it only when nothing is left or you wait on someone.`;
+const said = (woke) => woke.map((w) => `PR #${w.pr.number}: ${w.news.join("; ")}`).join("; ");
+
+/** The message a wake sends (`woke`: [{ pr, news }], one per PR with news): what happened, and what to do; `merge` when the worker merges its own PR. */
+function text(woke, { merge = false } = {}) {
+  return `[harness] ${said(woke)}. Carry on toward your definition of done in this turn (fix, answer,${merge ? " merge," : ""} the next step you named); end it only when nothing is left or you wait on someone.`;
 }
 
-module.exports = { look, text, lastReview };
+/**
+ * Relay on, a PR passing its checks while its worker's report says it's
+ * ready: the merge is the orchestrator's, so the news goes there and the
+ * worker, with nothing left to do, gets no turn.
+ */
+function ready(taskId, title, woke) {
+  return `[harness] CHECKS · task ${taskId} · "${title}"\n${said(woke)}, and its report is ready: merge it (\`merge ${taskId}\`) unless the report leaves something open.`;
+}
+
+module.exports = { look, text, ready, lastReview };
