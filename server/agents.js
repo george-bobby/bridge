@@ -1276,7 +1276,7 @@ function unwrapShell(cmd) {
 function handoff(run, agent, { meta = {}, report = null, ask = "" } = {}) {
   // The message this turn sends goes under "Now", not in the conversation too.
   const last = (run.messages || []).at(-1);
-  if (ask && last && last.role === "user" && last.text === ask) run = { ...run, messages: run.messages.slice(0, -1) };
+  if (ask && last && last.role === "user" && (last.parts ? last.parts.every((p) => ask.includes(p.text)) : last.text === ask)) run = { ...run, messages: run.messages.slice(0, -1) };
   const msgs = run.messages || [];
   const assistants = msgs.filter(worked);
   if (!assistants.length) return "";

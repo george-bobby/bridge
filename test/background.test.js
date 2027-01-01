@@ -215,7 +215,7 @@ test("steers Codex refuses, its turn over first, go in together as the next turn
   const replies = msgs.filter((m) => m.role === "assistant");
   assert.ok(replies.length >= 2 && replies.every((m) => m.state === "done"), JSON.stringify(replies.map((m) => m.state)));
   assert.equal(replies[0].steps.find((x) => x.kind === "steer").state, "unread");
-  assert.ok(msgs.some((m) => m.role === "user" && m.text === "[from Alex]\none more thing\n\n---\n\n[from Alex]\nand another"), "one turn for both");
+  assert.ok(msgs.some((m) => m.role === "user" && (m.parts || []).map((p) => p.text).join("|") === "one more thing|and another"), "one turn for both");
 });
 
 test("resumed, Claude settles what the last process left before reading the prompt: no stray task, and the turn can still ask", async () => {

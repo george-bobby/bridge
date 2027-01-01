@@ -126,7 +126,7 @@ test("relay: one switch per project; Bridge takes the recommended option, the or
   assert.ok(bus.seen.some((e) => e.name === "item" && e.data.taskId === l.taskId && e.data.kind === "question" && e.data.texts[0] === "Rename the flag?"), "announced, as new");
   assert.ok(!bus.seen.some((e) => e.name === "item" && e.data.taskId === o.taskId), "what relay settled is never announced");
   assert.ok(relayLines().some((e) => e.taskId === l.taskId && e.text === 'left "Rename the flag?" for you'), "logged in Activity");
-  assert.ok((await api("GET", `/api/runs/${orch}`)).run.messages.some((m) => m.role === "relay" && m.text.includes(l.taskId) && m.text.includes("notes:\n- The combining worker should know this touches harness.js")), "the orchestrator hears the note");
+  assert.ok((await api("GET", `/api/runs/${orch}`)).run.messages.some((m) => m.role === "relay" && (m.parts || [m]).some((p) => p.text.includes(l.taskId) && p.text.includes("notes:\n- The combining worker should know this touches harness.js"))), "the orchestrator hears the note");
   assert.deepEqual((await api("GET", `/api/tasks/${l.taskId}`)).asks.questions.map((a) => [a.state, a.relay, a.held]), [["open", false, false]]);
   assert.equal((await api("POST", `/api/decisions/${left.id}`, { action: "dismiss" })).ok, true);
   assert.deepEqual((await api("GET", `/api/tasks/${l.taskId}`)).asks.questions.map((a) => [a.state, a.relay, a.toTodos]), [["dismissed", false, false]], "dismissed from the chat's card or the Inbox");
@@ -255,7 +255,7 @@ test("a report rewritten with nothing new isn't relayed again; a new status is",
   // A new question wakes it, the quiet one riding along.
   assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "stub:tldr=CI is green.\nstub:question=Merge it now?" })).ok, true);
   const woke = await waitFor(async () => (((await api("GET", `/api/runs/${orch}`)).run || {}).messages || []).filter((m) => m.role === "relay" && m.text.includes(t.taskId)).at(1), 15000, "the question relayed");
-  assert.match(woke.text, /Pushed the fix; CI runs\.[\s\S]*---[\s\S]*CI is green\.[\s\S]*open questions: 1/);
+  assert.deepEqual(woke.parts.map((p) => [/Pushed the fix; CI runs\./.test(p.text), /CI is green\.[\s\S]*open questions: 1/.test(p.text)]), [[true, false], [false, true]], "the quiet one first, as its own part");
   await waitFor(idle(orch), 15000, "orchestrator idle");
 
   assert.doesNotMatch(stubLines(orch).filter((l) => l.prompt).at(-1).prompt, /bin\/bridge spawn/, "no delegation reminder on a relay");
@@ -306,7 +306,7 @@ test("a report that only drops a note rides along; a new or reworded note wakes 
   assert.equal((await relays()).length, 2, "no orchestrator turn for a dropped note");
 
   await step("stub:tldr=Rebased again.\nstub:notes=Touches the queue and the stub too.", 3, "a reworded note relayed");
-  assert.match((await relays())[2].text, /Rebased\.[\s\S]*---[\s\S]*Touches the queue and the stub too\./, "the quiet one rode along with it");
+  assert.deepEqual((await relays())[2].parts.map((p) => /Rebased\.\n/.test(p.text) || /Touches the queue and the stub too\./.test(p.text)), [true, true], "the quiet one rode along with it");
   assert.equal(quiets(), before + 1);
 });
 

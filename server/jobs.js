@@ -461,18 +461,18 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
  * `by`: the orchestrator that sent it, kept on the queued item so it can
  * replace or withdraw its own (editQueued) and the turn says who it's from.
  */
-function startFollowup(runId, text, { config, label = "follow-up", role = "user", queue = false, schedule = "", by = "" }) {
+function startFollowup(runId, text, { config, label = "follow-up", role = "user", queue = false, schedule = "", by = "", parts = null }) {
   if (!queue) retrying.delete(runId);
   const job = running.get(runId);
   const wait = waits(runId, config);
   if (job && job.deliver && !wait && !retrying.has(runId) && !(queue && pending.has(runId))) {
-    const reply = job.deliver({ text, role, label, schedule, config });
+    const reply = job.deliver({ text, role, label, schedule, config, parts });
     if (reply) return reply;
   }
   if (wait || running.has(runId) || reserved.has(runId) || retrying.has(runId) || (queue && pending.has(runId))) {
     if (!queue && !wait) throw new Error("a job is already running in this chat");
     const q = pending.get(runId) || [];
-    const item = { id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now(), ...(schedule ? { schedule } : {}), ...(by ? { by } : {}) };
+    const item = { id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now(), ...(schedule ? { schedule } : {}), ...(by ? { by } : {}), ...(parts ? { parts } : {}) };
     if (label === "retry") q.unshift(item);
     else q.push(item);
     pending.set(runId, q);
@@ -487,7 +487,7 @@ function startFollowup(runId, text, { config, label = "follow-up", role = "user"
   if (!run) throw new Error("unknown run");
   ready(run);
 
-  const userMsg = store.appendMessage(run, { role, text, ...(schedule ? { schedule } : {}) });
+  const userMsg = store.appendMessage(run, store.promptMessage({ role, text, parts, schedule }));
   bus.broadcast("message", { runId, message: userMsg });
 
   // The mode can change between turns of the same chat, and a resumed session
@@ -602,17 +602,19 @@ function takePending(runId) {
   if (!q.length) pending.delete(runId);
   queueChanged(runId);
   const lead = all.find((m) => m.role === "user") || all[0];
-  return { text: together(all), label: lead.label, role: lead.role, schedule: all[0].schedule || "", items: all };
+  const parts = all.length > 1 ? all.map(({ role, text, by }) => ({ role, text, ...(by ? { by } : {}) })) : all[0].parts || null;
+  return { text: together(all), label: lead.label, role: lead.role, schedule: all[0].schedule || "", items: all, parts };
 }
 
-/** Several messages as one: in order, joined by `---`, each saying who sent it; one alone as it is. */
+/** Several messages as one: in order, joined by `---`, each saying who sent it; one alone as it is.
+ *  What the agent is sent; the stored turn keeps them apart (store.promptMessage). */
 const together = (all) => (all.length === 1 ? all[0].text : all.map((m) => `${fromLine(m)}${m.text}`).join("\n\n---\n\n"));
 
 function takeOne(runId, at) {
   const q = pending.get(runId);
   const [m] = q.splice(at, 1);
   queueChanged(runId);
-  return { text: m.text, label: m.label, role: m.role, schedule: m.schedule || "", items: [m] };
+  return { text: m.text, label: m.label, role: m.role, schedule: m.schedule || "", items: [m], parts: m.parts || null };
 }
 
 /**
@@ -638,7 +640,7 @@ function drain(runId, config = store.readConfig()) {
   const next = takePending(runId);
   if (!next) return false;
   try {
-    startFollowup(runId, next.text, { config, role: next.role, label: next.label, schedule: next.schedule });
+    startFollowup(runId, next.text, { config, role: next.role, label: next.label, schedule: next.schedule, parts: next.parts });
     return true;
   } catch (e) {
     tasks.appendEvent({ taskId: runId, name: "followup-failed", text: e.message });
@@ -697,7 +699,11 @@ function editQueued(runId, id, text, { by = "" } = {}) {
   const i = q.findIndex((m) => m.id === id && m.role === "user" && (!by || m.by === by));
   if (i < 0) return false;
   if (text == null) q.splice(i, 1);
-  else q[i].text = text;
+  // An edited retry is your text alone: the parts it carried are gone with the old one.
+  else {
+    q[i].text = text;
+    delete q[i].parts;
+  }
   if (!q.length) pending.delete(runId);
   queueChanged(runId);
   return true;
@@ -1197,6 +1203,7 @@ module.exports = {
   sessionSettings,
   mcpWaitMs,
   startFollowup,
+  together,
   ride,
   answerAsk,
   defer,
