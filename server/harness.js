@@ -901,7 +901,9 @@ function approvePlan(taskId, { msgId = "", mode = "" } = {}) {
   if (step) Object.assign(step.ask, { state: "allowed", by: "relay", decidedAt: now() });
   store.saveRun(run);
   try {
-    jobs.startFollowup(taskId, `[harness] Relay is on, so Bridge approved your plan. Build it now, then update your report.`, { config: store.readConfig(), role: "harness", label: "plan approved", queue: true });
+    // Outside plan mode (Cursor's createPlan) nothing waits on a plan: stopping on the next one is a turn for nothing.
+    const later = planning ? "" : " Build later asks straight away too: relay approves every plan, so none needs stopping for.";
+    jobs.startFollowup(taskId, `[harness] Relay is on, so Bridge approved your plan. Build it now, then update your report.${later}`, { config: store.readConfig(), role: "harness", label: "plan approved", queue: true });
   } catch (e) {
     tasks.appendEvent({ taskId, name: "followup-failed", text: e.message });
     const back = store.loadRun(taskId);

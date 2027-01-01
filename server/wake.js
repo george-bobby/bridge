@@ -6,7 +6,8 @@
  * over its whole context, and a steer waits for the sleep to end).
  *
  *   checks   the PR's checks reach a final state (passed or failed), once per
- *            head commit: a new push that finishes again wakes again
+ *            head commit: a new push that finishes again wakes again. A draft
+ *            passing wakes nothing: it waits on a review, not on its worker
  *   review   a review by someone other than the PR's author, once per review:
  *            the worker's own replies to its threads are the author's, so
  *            they never wake it (no loop)
@@ -45,7 +46,7 @@ function look(pr, was) {
   if (was && was.reran && was.reran.head === pr.head) seen.reran = was.reran;
   if (!was) return { seen, news: [] };
   const news = [];
-  if (final && final !== was.final) {
+  if (final && final !== was.final && !(pr.draft && FINAL[pr.checks] === "passed")) {
     const c = pr.checkCounts || {};
     const total = (c.pass || 0) + (c.fail || 0) + (c.pending || 0) + (c.skipped || 0);
     news.push(FINAL[pr.checks] === "passed" ? `checks passed${total ? ` (${c.pass || 0})` : ""}` : `checks failed${total ? ` (${c.fail || 0} of ${total})` : ""}`);
@@ -56,7 +57,7 @@ function look(pr, was) {
 
 /** The message a wake sends (`woke`: [{ pr, news }], one per PR with news): what happened, and what to do. */
 function text(woke) {
-  return `[harness] ${woke.map((w) => `PR #${w.pr.number}: ${w.news.join("; ")}`).join("; ")}. Carry on toward your definition of done (fix, answer, merge); if nothing is left, update your report and end the turn.`;
+  return `[harness] ${woke.map((w) => `PR #${w.pr.number}: ${w.news.join("; ")}`).join("; ")}. Carry on toward your definition of done in this turn (fix, answer, merge, the next step you named); end it only when nothing is left or you wait on someone.`;
 }
 
 module.exports = { look, text, lastReview };

@@ -52,7 +52,7 @@ const strainWords = (v) => `load ${v.load} on ${v.cores} cores${v.pressure ? `, 
 /** A sleeping worker's word (`wakes`: Bridge wakes it on its PRs). */
 function sleepText(wakes) {
   return wakes
-    ? "[harness] Don't wait in `sleep`: end the turn. Bridge starts your next one when your PR's checks finish or a review lands."
+    ? "[harness] Don't wait in `sleep`: end the turn. Bridge starts your next one when your PR's checks finish (a draft's only if they fail) or a review lands."
     : "[harness] Don't wait in `sleep` loops: every wake re-reads your whole context. End the turn and say what you're waiting on.";
 }
 

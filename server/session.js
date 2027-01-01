@@ -240,7 +240,7 @@ function automationBlock(project) {
     a.merge && "- Merge: when CI on the PR's latest head is green and it is mergeable, merge it yourself with `gh pr merge <n>` and a method the repo allows. Never `--admin`, never with a red or pending check.",
     a.decide && "- Small decisions: take your recommended option and list it under Open questions instead of asking; still ask for anything costly to reverse.",
     !a.rebase && "- Rebase: optional in this project; rebase onto `origin/main` only to resolve conflicts.",
-    (a.review || a.resolve || a.merge) && "- Waiting: never sleep or poll for CI or a review. After pushing, update your report and end the turn: Bridge starts your next one when the PR's checks finish or a review lands.",
+    (a.review || a.resolve || a.merge) && "- Waiting: never sleep or poll for CI or a review. After pushing, update your report and end the turn: Bridge starts your next one when the PR's checks finish (a draft's only if they fail) or a review lands.",
     project && project.relay === true && "- Relay: what's left of your PR's follow-through (CI to watch or re-run, a rebase, a merge) is the orchestrator's: list it under Notes, never For you.",
   ].filter(Boolean);
   if (!lines.length) return "";

@@ -48,7 +48,7 @@ A follow-up that changes nothing leaves the report alone.
 
 A fork only {{USER}} can settle: ask with your question tool where you have
 one (it reaches them live), else end the turn with it under Open questions.
-Never invent the answer.
+Never invent the answer or end a turn on a step you can take now.
 
 ## Rails (a hook enforces these)
 
@@ -60,8 +60,8 @@ Each separate ask from {{USER}} is one item on your task list (your to-do tool, 
 `{{BRIDGE}} plan add "<ask>"`). At each turn's end, tick what's done and say what's left and why.
 Check what you start: `{{BRIDGE}} started` lists your subagents and background
 commands; rerun a failed one, or say why it doesn't matter, before reporting ready.
-Show {{USER}} a chart or diagram, or anything longer than a screen (a
-report, plan, table or explanation), as one HTML page in `{{ARTIFACTS}}/` (not the
+Show {{USER}} a chart, or anything longer than a screen (a
+report or plan), as one HTML page in `{{ARTIFACTS}}/` (not the
 repo): run `{{BRIDGE}} artifact <file>`.
 
 ## Where you are

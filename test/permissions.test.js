@@ -207,6 +207,7 @@ test("relay on: workers start in accept-edits unless asked otherwise; a plan is 
   await waitFor(statusIs(q.taskId, "ready-for-review"), 15000, "built after the plan");
   assert.deepEqual(argvOf(q.taskId).map(modeFlag), ["plan", "acceptEdits"]);
   assert.match(stubLines(q.taskId).filter((l) => l.prompt != null).pop().prompt, /^\[harness\] Relay is on, so Bridge approved your plan\. Build it now/);
+  assert.doesNotMatch(stubLines(q.taskId).filter((l) => l.prompt != null).pop().prompt, /later asks/, "plan mode asks for the next plan as it should");
   assert.ok(relayLines().some((e) => e.taskId === q.taskId && e.text === "approved the plan; building in acceptEdits"));
 });
 
@@ -385,7 +386,7 @@ test("a Cursor turn that ends on its plan waits on it in any mode, Bypass too; o
   await waitFor(statusIs(r.taskId, "ready-for-review"), 20000, "approved and built");
   assert.equal((await runOf(r.taskId)).pendingAsk, undefined, "nothing waits on you");
   assert.deepEqual([planOf((await replies(r.taskId))[0]).ask.state, planOf((await replies(r.taskId))[0]).ask.by], ["allowed", "relay"]);
-  assert.match(prompts(r.taskId)[1], /^\[harness\] Relay is on, so Bridge approved your plan\. Build it now/);
+  assert.match(prompts(r.taskId)[1], /^\[harness\] Relay is on, so Bridge approved your plan\. Build it now, then update your report\. Build later asks straight away too/, "outside plan mode it needn't stop on the next plan");
   assert.equal(await modeOf(r.taskId), "bypassPermissions", "no mode to leave");
   const line = relayLines().find((e) => e.taskId === r.taskId && e.handled === "relay");
   assert.deepEqual([line.text, line.what, line.ask], ['approved the plan "Download each file once per export (v1)"; building it', "plan", "Download each file once per export (v1)"]);
