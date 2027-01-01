@@ -2,10 +2,22 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// How a message goes out while a turn runs (server jobs.steer / queue / interrupt):
-/// ↩ steers it into the running turn, ⌘↩ queues it for after, ⌥↩ stops the
-/// turn and sends it now. With nothing running, all three just send.
-enum SendMode: String {
+/// steered into the running turn, queued for after it, or stopping the turn
+/// and sent now. With nothing running, all three just send.
+enum SendMode: String, CaseIterable {
     case steer, queue, interrupt
+}
+
+/// The key a message goes out with; SendKeys says which mode each sends.
+enum SendKey: CaseIterable {
+    case plain, command, option
+    var label: String {
+        switch self {
+        case .plain: "↩"
+        case .command: "⌘↩"
+        case .option: "⌥↩"
+        }
+    }
 }
 
 extension AppModel {
@@ -45,20 +57,81 @@ extension AppModel {
     }
 }
 
-/// What the send button's tooltip says: the keys, for this chat as it is now.
+/// Which key sends how, and what the composer says about it. ↩ sends the way
+/// you last sent mid-turn (`AppModel.sendMode`); ⌘↩ queues and ⌥↩ interrupts,
+/// and the one ↩ already does gives its key to steer, so every mode keeps a key.
 enum SendKeys {
-    static func help(live: Bool, steers: Bool) -> String {
-        guard live else { return "↩ Send · ⇧↩ New line · ⌘↩ Queue" }
-        return [steers ? "↩ Steer" : "↩ Queue (this agent can't steer)", "⇧↩ New line", "⌘↩ Queue for after this turn", "⌥↩ Interrupt and send"].joined(separator: " · ")
+    static func mode(_ key: SendKey, last: SendMode) -> SendMode {
+        switch key {
+        case .plain: last
+        case .command: last == .queue ? .steer : .queue
+        case .option: last == .interrupt ? .steer : .interrupt
+        }
+    }
+
+    /// Where the agent can't take a steer (Cursor), a steer waits in the queue.
+    static func effective(_ m: SendMode, steers: Bool) -> SendMode { steers || m != .steer ? m : .queue }
+
+    /// The ways this chat sends mid-turn, ↩'s first.
+    static func order(steers: Bool, last: SendMode) -> [SendMode] {
+        let first = effective(last, steers: steers)
+        return [first] + SendMode.allCases.filter { $0 != first && (steers || $0 != .steer) }
+    }
+
+    static func keys(_ m: SendMode, steers: Bool, last: SendMode) -> [String] {
+        SendKey.allCases.filter { effective(mode($0, last: last), steers: steers) == m }.map(\.label)
+    }
+
+    static func key(_ m: SendMode, steers: Bool, last: SendMode) -> String { keys(m, steers: steers, last: last).first ?? "" }
+
+    /// A send mid-turn becomes ↩'s; a steer that only queues (Cursor) isn't one picked, so it's not kept.
+    @MainActor static func remember(_ m: SendMode, steers: Bool, in model: AppModel) {
+        guard steers || m != .steer else { return }
+        model.sendMode = m
+    }
+
+    static func help(live: Bool, steers: Bool, last: SendMode) -> String {
+        guard live else { return "↩ Send · ⇧↩ New line" }
+        let ways = order(steers: steers, last: last).map { m in
+            let what = switch m {
+            case .steer: "Steer"
+            case .queue: steers ? "Queue for after this turn" : "Queue (this agent can't steer)"
+            case .interrupt: "Interrupt and send"
+            }
+            return "\(keys(m, steers: steers, last: last).joined(separator: " ")) \(what)"
+        }
+        return ([ways[0], "⇧↩ New line"] + ways.dropFirst()).joined(separator: " · ")
+    }
+
+    /// The toolbar's hint: ↩'s way and the next.
+    static func hint(steers: Bool, last: SendMode) -> String {
+        order(steers: steers, last: last).prefix(2).map { "\(key($0, steers: steers, last: last)) \($0.rawValue)" }.joined(separator: " · ")
+    }
+
+    /// The editor's placeholder mid-turn: ↩'s way first, each with its key.
+    static func placeholder(short: Bool, steers: Bool, last: SendMode) -> String {
+        let ways = order(steers: steers, last: last)
+        guard !short else { return phrase(ways[0], lead: true) + "…" }
+        let said = ways.enumerated().map { i, m in "\(phrase(m, lead: i == 0)) (\(key(m, steers: steers, last: last)))" }
+        return said.dropLast().joined(separator: ", ") + ", or " + said.last! + "…"
+    }
+
+    static func phrase(_ m: SendMode, lead: Bool) -> String {
+        switch m {
+        case .steer: return lead ? "Steer this turn" : "steer it"
+        case .queue: return lead ? "Queue for after this turn" : "queue for after it"
+        case .interrupt: return lead ? "Interrupt and send" : "interrupt and send"
+        }
     }
 
     /// The send button's menu: the ways to send with their keys (the editor's
     /// onReturn). Idle, only Send works; the rest show dimmed under it.
-    static func choices(live: Bool, steers: Bool) -> [SendChoice] {
+    static func choices(live: Bool, steers: Bool, last: SendMode) -> [SendChoice] {
+        let k = { (m: SendMode) in keys(m, steers: steers, last: last) }
         var during: [SendChoice] = []
-        if steers { during.append(SendChoice(title: "Steer", mode: .steer, keys: ["↩"], icon: "arrow.turn.down.right", tint: T.accent, detail: "The agent reads it mid-turn, at its next step")) }
-        during.append(SendChoice(title: "Queue", mode: .queue, keys: steers ? ["⌘↩"] : ["↩", "⌘↩"], icon: "clock", tint: T.yellow, detail: "Goes after this one, with anything else queued"))
-        during.append(SendChoice(title: "Interrupt and Send", mode: .interrupt, keys: ["⌥↩"], icon: "bolt.fill", tint: T.orange, detail: "Stops this turn and sends it now"))
+        if steers { during.append(SendChoice(title: "Steer", mode: .steer, keys: k(.steer), icon: "arrow.turn.down.right", tint: T.accent, detail: "The agent reads it mid-turn, at its next step")) }
+        during.append(SendChoice(title: "Queue", mode: .queue, keys: k(.queue), icon: "clock", tint: T.yellow, detail: "Goes after this one, with anything else queued"))
+        during.append(SendChoice(title: "Interrupt and Send", mode: .interrupt, keys: k(.interrupt), icon: "bolt.fill", tint: T.orange, detail: "Stops this turn and sends it now"))
         guard !live else { return during }
         return [SendChoice(title: "Send", mode: .steer, keys: ["↩"], icon: "arrow.up", tint: T.accent, detail: "Starts a turn with this message")] + during.map { $0.dimmed() }
     }
@@ -105,8 +178,8 @@ struct SendButton: View {
 
     func main(_ steers: Bool) -> some View {
         Button {
-            // ⌘↩ with the editor unfocused lands here: it queues, a click steers.
-            send(NSApp.currentEvent?.type == .keyDown ? .queue : .steer)
+            // ⌘↩ with the editor unfocused lands here; a click sends as ↩ does.
+            send(SendKeys.mode(NSApp.currentEvent?.type == .keyDown ? .command : .plain, last: model.sendMode))
         } label: {
             SendSegment(width: Self.size) { Image(systemName: "arrow.up").font(T.ui(12, .bold)) }
         }
@@ -115,7 +188,7 @@ struct SendButton: View {
         // side and beside the panel); the New task page and ⌘K keep theirs.
         .keyboardShortcut(runId == model.composerTarget ? KeyboardShortcut(.return, modifiers: .command) : nil)
         .disabled(busy || model.composeOpen || model.importOpen || model.paletteOpen)
-        .tooltip(SendKeys.help(live: live, steers: steers))
+        .tooltip(SendKeys.help(live: live, steers: steers, last: model.sendMode))
     }
 
     var chevron: some View {
@@ -158,7 +231,7 @@ struct SendPanel: View {
     @Environment(AppModel.self) var model
     let runId: String
     // The popover can outlive the turn that opened it. Observe this chat here.
-    var choices: [SendChoice] { SendKeys.choices(live: model.inTurn(runId), steers: model.canSteer(runId)) }
+    var choices: [SendChoice] { SendKeys.choices(live: model.inTurn(runId), steers: model.canSteer(runId), last: model.sendMode) }
     let canSend: Bool
     let pick: (SendMode) -> Void
     let close: () -> Void
@@ -190,11 +263,16 @@ struct SendPanel: View {
         .onKeyPress(.downArrow) { step(1); return .handled }
         .onKeyPress(.return, phases: .down) { press in
             guard let c = pickable.first(where: { $0.id == hi.v }) else { return .handled }
-            pick(press.modifiers.contains(.command) ? .queue : press.modifiers.contains(.option) ? .interrupt : c.mode)
+            let key: SendKey? = press.modifiers.contains(.command) ? .command : press.modifiers.contains(.option) ? .option : nil
+            pick(key.map { SendKeys.mode($0, last: model.sendMode) } ?? c.mode)
             return .handled
         }
         .onKeyPress(.escape) { close(); return .handled }
-        .onChange(of: pickable.map(\.id), initial: true) { hi.v = pickable.first?.id ?? "" }
+        // ↩'s way highlighted first: Send when idle, the remembered mode mid-turn.
+        .onChange(of: pickable.map(\.id), initial: true) {
+            let first = SendKeys.effective(model.sendMode, steers: model.canSteer(runId))
+            hi.v = (pickable.first { $0.keys.contains("↩") && $0.mode == first } ?? pickable.first)?.id ?? ""
+        }
         .onAppear { DispatchQueue.main.async { focused = true } }
     }
 
@@ -453,11 +531,13 @@ struct SteerStep: View {
 
     var body: some View {
         let state = step["state"].string
+        // The orchestrator's (bin/bridge followup): server stream.js marks the step `by`.
+        let orchestrator = step["by"].nonEmpty != nil
         HStack(alignment: .top, spacing: 8.z) {
-            Image(systemName: "arrow.turn.down.right").font(T.ui(11, .medium)).foregroundStyle(T.accent).padding(.top, 2.z)
+            Image(systemName: orchestrator ? "point.3.connected.trianglepath.dotted" : "arrow.turn.down.right").font(T.ui(11, .medium)).foregroundStyle(orchestrator ? T.purple : T.accent).padding(.top, 2.z)
             VStack(alignment: .leading, spacing: 4.z) {
                 HStack(spacing: 6.z) {
-                    Text("You, mid-turn").font(T.ui(11.5, .medium)).foregroundStyle(T.text2)
+                    Text(orchestrator ? "Orchestrator, mid-turn" : "You, mid-turn").font(T.ui(11.5, .medium)).foregroundStyle(T.text2)
                     switch state {
                     case "sent": Text("waiting for its next step").font(T.ui(11.5)).foregroundStyle(T.text3)
                     case "unread": Text("not read: the turn ended first").font(T.ui(11.5)).foregroundStyle(T.orange)

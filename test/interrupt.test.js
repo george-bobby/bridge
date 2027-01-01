@@ -97,3 +97,44 @@ test("interrupt and send stops the turn, then sends in the same chat", async () 
   await api("POST", `/api/runs/${t.taskId}/stop`);
   await waitFor(idle(t.taskId), 10000, "idle");
 });
+
+test("the orchestrator steers, queues or interrupts: each stored as the orchestrator's, yours without a sender", async () => {
+  const t = await spawnTask("orchestrator modes", "stub:wait=30");
+  const orch = (await api("POST", `/api/projects/${(await api("GET", "/api/projects")).projects.find((p) => p.path === REPO).id}/orchestrator`, {})).runId;
+  const as = (...args) => cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "followup", t.taskId, ...args);
+  await waitFor(waiting(t.taskId), 5000, "in its wait");
+  assert.match(as("--queue", "--interrupt", "both").err, /--queue or --interrupt, not both/);
+  assert.match(as("mind the tests").out, /^steered/);
+  const steer = await waitFor(async () => ((await replies(t.taskId))[0].steps || []).find((s) => s.kind === "steer"), 5000, "the steer");
+  assert.deepEqual(steer, { kind: "steer", text: "mind the tests", state: "sent", by: orch });
+  assert.match(as("--queue", "then open the PR").out, /^queued \(id \w+\)/);
+  assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => [q.text, q.from]), [["then open the PR", "orchestrator"]]);
+  assert.match(as("--interrupt", "wrong file, fix server.js instead").out, /^interrupted: /);
+  const prompts = () => stubLines(t.taskId).filter((l) => typeof l.prompt === "string").map((l) => l.prompt);
+  await waitFor(() => prompts().length === 3, 15000, "the turn after the interrupt");
+  assert.deepEqual(prompts()[1], "mind the tests", "the steer, written in mid-turn");
+  assert.equal(prompts()[2], "[from the orchestrator]\nwrong file, fix server.js instead\n\n---\n\n[from the orchestrator]\nthen open the PR");
+  const [stopped, next] = await replies(t.taskId);
+  assert.equal(stopped.state, "stopped", "the interrupted turn's reply stays");
+  release(t.taskId);
+  await waitFor(idle(t.taskId), 15000, "idle");
+  assert.ok(next);
+  // One message alone: the turn's prompt names its sender; yours names none.
+  assert.match(as("one more thing").out, /^sent/);
+  release(t.taskId);
+  await waitFor(idle(t.taskId), 15000, "idle again");
+  // Retried, it is still the orchestrator's.
+  const solo = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").pop();
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/retry`, { message: solo.id })).started, true);
+  release(t.taskId);
+  await waitFor(idle(t.taskId), 15000, "idle after the retry");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "and mine", mode: "steer" })).ok, true);
+  release(t.taskId);
+  await waitFor(idle(t.taskId), 15000, "idle at last");
+  const users = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").slice(1);
+  assert.deepEqual(users.map((m) => [m.text, m.by || "", (m.parts || []).map((p) => p.by || "")]), [
+    ["wrong file, fix server.js instead", "", [orch, orch]],
+    ["one more thing", orch, []],
+    ["and mine", "", []],
+  ]);
+});

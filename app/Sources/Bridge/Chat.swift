@@ -541,11 +541,13 @@ struct UserMessage: View {
     var body: some View {
         let role = m["role"].string
         let fromSlack = role == "slack"
-        let name = fromSlack ? (m["who"].nonEmpty ?? (who.isEmpty ? nil : who) ?? "Slack") : "You"
+        // A turn the orchestrator sent (bin/bridge followup, server store.promptMessage `by`).
+        let orchestrator = !fromSlack && m["by"].nonEmpty != nil
+        let name = fromSlack ? (m["who"].nonEmpty ?? (who.isEmpty ? nil : who) ?? "Slack") : orchestrator ? "Orchestrator" : "You"
         let raw = fromSlack ? Session.plain(m["text"].string) : part ?? m["text"].string
         let (text, files) = fromSlack ? (raw, []) : Attachment.split(raw)
         HStack(alignment: .top, spacing: 14.z) {
-            if head { Avatar(name: name, size: 28) } else { Color.clear.frame(width: 28.z, height: 1) }
+            if !head { Color.clear.frame(width: 28.z, height: 1) } else if orchestrator { OrchestratorAvatar(size: 28) } else { Avatar(name: name, size: 28) }
             VStack(alignment: .leading, spacing: 6.z) {
                 if head { messageHead(name: name, role: role, fromSlack: fromSlack, raw: raw) }
                 if !text.isEmpty { MarkdownText(text: text) }
@@ -1198,7 +1200,7 @@ struct Composer: View {
 
     var editor: some View {
         PromptEditor(text: $text.v, placeholder: placeholder,
-                     source: .run(runId), exclude: runId, focused: $focused, onReturn: { send($0) },
+                     source: .run(runId), exclude: runId, focused: $focused, onReturn: { send(SendKeys.mode($0, last: model.sendMode)) },
                      suggestion: items.isEmpty ? model.suggestion(runId) : "", onSuggestion: takeSuggestion) { a in
             if !items.contains(where: { $0.id == a.id }) { add(a) }
         }
@@ -1216,8 +1218,7 @@ struct Composer: View {
     var placeholder: String {
         let short = barWidth.v > 0 && barWidth.v < 420.z
         if !live { return short ? "Reply…" : "Reply, paste an image, @ a file, # a session, / a skill…" }
-        if !model.canSteer(runId) { return short ? "Queue a follow-up…" : "Queue a follow-up for when this turn ends…" }
-        return short ? "Steer this turn…" : "Steer this turn (↩), queue for after it (⌘↩), or interrupt and send (⌥↩)…"
+        return SendKeys.placeholder(short: short, steers: model.canSteer(runId), last: model.sendMode)
     }
 
     /// Inset 8pt, so the paperclip sits on the editor's text edge.
@@ -1306,7 +1307,7 @@ struct Composer: View {
 
     var keyHint: String {
         guard live else { return "↩ send" }
-        return model.canSteer(runId) ? "↩ steer · ⌘↩ queue" : "↩ queue"
+        return SendKeys.hint(steers: model.canSteer(runId), last: model.sendMode)
     }
 
     /// While a turn streams: stop it, like every chat app's stop square (⌘.).
@@ -1367,6 +1368,7 @@ struct Composer: View {
         let full = Attachment.compose(t, attached)
         guard !full.isEmpty, !sending.v else { return }
         sending.v = true
+        if model.inTurn(runId) { SendKeys.remember(mode, steers: model.canSteer(runId), in: model) }
         // Cleared now, draft included: a composer redrawn as the turn starts
         // must not bring the sent text back. A failed send puts it back.
         text.v = ""

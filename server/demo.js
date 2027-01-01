@@ -822,7 +822,7 @@ function sessions() {
       kind: "task",
       who: "WEB-131 Rate-limit the search API",
       age: 6 * 3600,
-      updated: 5000,
+      updated: 3500,
       text: "Rate-limit /api/search without breaking B2B customers behind shared NAT.",
       prUrl: `${GH}/479`,
       linearUrl: `${LINEAR}/WEB-131`,
@@ -849,8 +849,19 @@ function sessions() {
             tool("Bash", "gh pr checks 479", "lint     pass\nunit     pass\npreview  pending", false),
             say("Token bucket in Redis, 60 req/min. One open question in the report: limit per API key or per IP?"),
           ],
-          { cost: 2.38, ms: 410000, turns: 22, ctx: 142000, suggestion: "Per API key, with the IP as the fallback. Then mark the PR ready" },
+          { cost: 2.38, ms: 410000, turns: 22, ctx: 142000 },
         ),
+        // A turn the orchestrator sent, then yours.
+        { ...user("The preview check failed on a flaky image test, unrelated to this PR. Re-run it, and once it's green mark #479 ready for review.", 4200), by: "orchestrator-storefront" },
+        claude(4140, [tool("Bash", "gh run rerun --failed 8123", "✓ Requested rerun of failed jobs"), tool("Bash", "gh pr checks 479", "lint     pass\nunit     pass\npreview  pass"), say("The preview check passed on its re-run. #479 is ready for review.")], { cost: 0.21, ms: 38000, turns: 3 }),
+        user("What does a client see when it's limited? Write it up in the API docs.", 3600),
+        claude(3560, [
+          tool("Read", "docs/api/errors.md", "…"),
+          // Steered in mid-turn: yours, and the orchestrator's (bin/bridge followup, `by`).
+          { kind: "steer", text: "Put the Retry-After header in the example response too.", state: "read" },
+          { kind: "steer", text: "Keep the limit off /healthz: the load balancer polls it every second.", state: "read", by: "orchestrator-storefront" },
+          tool("Edit", "src/api/middleware/rateLimit.ts", "ok"),
+          say("A `429 Too Many Requests` with `Retry-After` set to the seconds until its bucket refills, and the JSON body `{ \"error\": \"rate_limited\" }` the other API errors use. It's in `docs/api/errors.md` with an example response, and `/healthz` skips the limit.")], { cost: 0.12, ms: 21000, turns: 2, ctx: 146000, suggestion: "Per API key, with the IP as the fallback. Then mark the PR ready" }),
       ],
     }),
     run("t-241124-web-127-cdn", {

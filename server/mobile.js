@@ -988,11 +988,11 @@ const AGENTS = { claude: "Claude", codex: "Codex", cursor: "Cursor", devin: "Dev
 
 function turn(m) {
   if (m.role === "event") return `<p class="event">${esc(clip(String(m.text || "").replace(/\*\*/g, ""), 400, "…"))}</p>`;
-  const who = m.role === "user" ? "You" : m.role === "assistant" ? AGENTS[m.agent] || "Agent" : "Bridge";
+  const who = m.role === "user" ? (m.by ? "Orchestrator" : "You") : m.role === "assistant" ? AGENTS[m.agent] || "Agent" : "Bridge";
   const steps = Array.isArray(m.steps) && m.steps.length ? ` · ${m.steps.length} step${m.steps.length === 1 ? "" : "s"}` : "";
   const state = m.state === "running" ? " · working…" : m.state === "stopped" ? " · stopped" : "";
   const body = clip(String(m.text || ""), m.role === "assistant" ? 8000 : 3000, "…");
-  return `<div class="msg${m.role === "user" ? " you" : ""}"><div class="who">${esc(who + steps + state)}</div>${body ? `<div class="body">${esc(body)}</div>` : ""}</div>`;
+  return `<div class="msg${m.role === "user" && !m.by ? " you" : ""}"><div class="who">${esc(who + steps + state)}</div>${body ? `<div class="body">${esc(body)}</div>` : ""}</div>`;
 }
 
 /** One chat: its report's TL;DR and PR, the last turns, what it waits on you for, and a box to message it. */

@@ -849,9 +849,9 @@ function newMessageId() {
  *  them apart, in order (`parts`, each its role and who sent it), for the app
  *  to show each for what it is; its `text` is what you said in it (else its
  *  lead part), which search, previews and briefings read. */
-function promptMessage({ role, text, parts = null, schedule = "" }) {
+function promptMessage({ role, text, parts = null, schedule = "", by = "" }) {
   const sched = schedule ? { schedule } : {};
-  if (!parts || parts.length < 2) return { role, text, ...sched };
+  if (!parts || parts.length < 2) return { role, text, ...sched, ...(by ? { by } : {}) };
   const mine = parts.filter((p) => p.role === "user" && !p.by);
   return { role, text: (mine.length ? mine : [parts.find((p) => p.role === role) || parts[0]]).map((p) => p.text).join("\n\n"), parts, ...sched };
 }
