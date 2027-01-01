@@ -158,22 +158,29 @@ function permissionRule(mode, on = false, agent = "claude") {
   return "";
 }
 
-/** A chat's permission rule (relay covers it or not, its agent). */
-const ruleFor = (run, opts) => permissionRule(opts.permissionMode, covered(run.runId, projectOf(run)), opts.agent || "claude");
+/** Cursor's askQuestion returns "skipped" at once headless; read as you
+ *  skipping it, the session decides the question itself in the same turn.
+ *  Where its questions wait for you (asks.defer: not under relay), it's told. */
+const cursorAsks = () => `askQuestion returns "skipped" at once here, but ${env.slackUserName} answers it after your turn ends, as your next message: don't decide or act on what you asked; do only what doesn't depend on it, then end the turn.`;
 
 /**
  * The mode line a turn carries: the narrower modes' rules every turn (a
- * resumed session keeps the last turn's), Bypass's when the session hasn't
- * heard it: a new session (first turn, cleared, rewound, compacted), a change
- * of mode or agent (`run.modeSaid`, which compact() also drops).
+ * resumed session keeps the last turn's), Bypass's and Cursor's askQuestion
+ * line when the session hasn't heard them: a new session (first turn,
+ * cleared, rewound, compacted), a change of mode, agent or relay cover for
+ * Cursor (`run.modeSaid`, which compact() also drops).
  */
 function modeLine(run, opts) {
   const agent = opts.agent || "claude";
-  const now = `${agent} ${opts.permissionMode}`;
+  const on = covered(run.runId, projectOf(run));
+  const asks = agent === "cursor" && (roleOf(run) === "orchestrator" || !on);
+  const now = `${agent} ${opts.permissionMode}${asks ? " asks" : ""}`;
   const said = run.modeSaid;
   run.modeSaid = now;
   const session = agent === "claude" ? run.sessionId : (run.agentSessions || {})[agent];
-  return opts.permissionMode === "bypassPermissions" && said === now && session ? "" : ruleFor(run, opts);
+  const heard = said === now && !!session;
+  const rule = opts.permissionMode === "bypassPermissions" && heard ? "" : permissionRule(opts.permissionMode, on, agent);
+  return [rule, asks && !heard ? cursorAsks() : ""].filter(Boolean).join(" ");
 }
 
 /* ------------------------------------------------------------------- roles */
