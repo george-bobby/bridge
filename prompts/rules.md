@@ -1,7 +1,7 @@
 These hold in every repo. A repo's own CLAUDE.md or AGENTS.md wins where it is stricter.
 
 ### Git
-1. Work in your worktree, never the main checkout, unless {{USER}} says to use the current one; another goes at `<repo>-worktrees/<branch>`, one level deep.
+1. Work in your worktree, never the main checkout, unless {{USER}} says to use the current one; another goes at `{{WORKTREES}}/<project>/<branch>`, one level deep.
 2. With a Linear ticket, the branch is Linear's suggested name; without, a short kebab-case one.
 3. Rebase onto the latest `origin/main` before every push; a rebased branch goes up with `--force-with-lease`, your own branch only, never main (ask where force-pushes need approval).
 4. Move uncommitted work between checkouts with `git stash`, never a diff file.

@@ -165,8 +165,10 @@ test("a Slack or Linear link start answers before the slow part; one that fails 
   }
   git(["remote", "add", "origin", "ssh://slow.invalid/x.git"], slow);
   git(["config", "core.sshCommand", "sh -c 'sleep 2; exit 1'"], slow);
-  fs.writeFileSync(`${broken}-worktrees`, "a file where the worktrees go\n");
-  const [ps, pb] = [(await api("POST", "/api/projects", { path: slow })).project.id, (await api("POST", "/api/projects", { path: broken })).project.id];
+  const [ps, brokenProject] = [(await api("POST", "/api/projects", { path: slow })).project.id, (await api("POST", "/api/projects", { path: broken })).project];
+  const pb = brokenProject.id;
+  fs.mkdirSync(path.dirname(brokenProject.worktrees), { recursive: true });
+  fs.writeFileSync(brokenProject.worktrees, "a file where the worktrees go\n");
   const start = async (text, project) => {
     const at = Date.now();
     const r = await api("POST", "/api/runs", { text, project, wait: false });
@@ -219,7 +221,7 @@ test("a Slack or Linear link start answers before the slow part; one that fails 
     assert.equal(await status(id), "needs");
     assert.ok(!stubLines(id).some((l) => l.argv), "no agent ran");
   }
-  fs.rmSync(`${broken}-worktrees`);
+  fs.rmSync(brokenProject.worktrees);
   const retry = await start(failedThread, pb);
   assert.deepEqual([retry.runId, retry.started], [failedSlack.runId, true]);
   await waitFor(async () => !(await run(retry.runId)).setup && meta(retry.runId).worktree, 10000, "the retried thread's worktree");

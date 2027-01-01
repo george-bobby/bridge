@@ -509,11 +509,11 @@ const END = "<!-- /bridge:memory -->";
 
 function pointer() {
   const rows = projects.withRoot().filter((p) => !p.root || fs.existsSync(path.join(ROOT, p.id, "MEMORY.md")));
-  const lines = rows.map((p) => `- ${p.path}${p.root ? "" : ` (and its worktrees in ${p.path}-worktrees/)`}: ${path.join(ROOT, p.id, "MEMORY.md")}`);
+  const lines = rows.map((p) => `- ${p.path}${p.root ? "" : ` (and its worktrees in ${p.worktrees}/)`}: ${path.join(ROOT, p.id, "MEMORY.md")}`);
   return [
     "## Shared memory",
     "",
-    "Claude Code, Codex, Cursor and Devin share one memory per project, kept by Bridge. When you work in one of these folders, read its MEMORY.md index first (unless your instructions already include it) and open the topic files beside it whose line bears on the task:",
+    "Claude Code, Codex, Cursor and Devin share one memory per project, kept by Bridge. When you work in one of these folders (the longest matching path wins), read its MEMORY.md index first (unless your instructions already include it) and open the topic files beside it whose line bears on the task:",
     "",
     ...lines,
     "",
@@ -558,4 +558,4 @@ function link() {
   if (json.autoMemoryEnabled !== false) save(settings, JSON.stringify({ ...json, autoMemoryEnabled: false }, null, 2));
 }
 
-module.exports = { ROOT, dirOf, list, read, write, approve, discard, setType, bulk, remove, block, connect, addToIndex, pending, removals, scan };
+module.exports = { ROOT, dirOf, pointer, list, read, write, approve, discard, setType, bulk, remove, block, connect, addToIndex, pending, removals, scan };

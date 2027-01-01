@@ -673,9 +673,10 @@ async function defaultBranch(repo) {
   }
 }
 
-/** Where `repo`'s worktrees go: the sibling folder `<repo>-worktrees`. */
-function worktreeRootFor(repo) {
-  return `${repo.replace(/\/+$/, "")}-worktrees`;
+/** Where `repo`'s worktrees go: its project's folder in Bridge's worktrees folder (projects.WORKTREES). */
+function worktreeRoot(repo) {
+  const dir = path.resolve(repo);
+  return projects.worktrees(projects.withRoot().find((p) => !p.root && p.path === dir) || dir);
 }
 
 /**
@@ -690,7 +691,7 @@ function worktreeName(branch) {
 const branchExists = (repo, branch) => git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], repo).then(() => true, () => false);
 
 /**
- * Validate everything, then make the worktree at `<repo>-worktrees/<name>`.
+ * Validate everything, then make the worktree at `<bridge>-worktrees/<project>/<name>`.
  * Validation first so a bad spawn fails before it leaves a half-made branch
  * behind. `unique` (a branch Bridge named): a taken branch or folder moves
  * both on to `-2`, `-3`…; a branch the caller named must be free, and only
@@ -745,9 +746,9 @@ async function createWorktree(where, checked = null) {
   return { ...(await addWorktree(repo, branch, from, unique)), base, from };
 }
 
-/** The first free `<repo>-worktrees/<name>` (and, `unique`, branch), made on `from`; .worktreeinclude copied in. */
+/** The first free `<bridge>-worktrees/<project>/<name>` (and, `unique`, branch), made on `from`; .worktreeinclude copied in. */
 async function addWorktree(repo, branch, from, unique) {
-  const root = worktreeRootFor(repo);
+  const root = worktreeRoot(repo);
   let dir = "";
   let name = branch;
   for (let n = 1; n <= 50 && !dir; n++) {
@@ -985,7 +986,6 @@ module.exports = {
   git,
   checkWorktree,
   createWorktree,
-  worktreeRootFor,
   branches,
   copyIncludes,
   inspectWorktree,

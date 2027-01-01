@@ -114,6 +114,8 @@ struct Project: Identifiable, Hashable {
     var id: String { j["id"].string }
     var name: String { j["name"].nonEmpty ?? id }
     var path: String { j["path"].string }
+    /// Its folder in Bridge's worktrees folder, `<bridge>-worktrees/<id>` (none for Default).
+    var worktrees: String { j["worktrees"].string }
     /// Default: not a repo, the root folder general sessions run in.
     var root: Bool { j["root"].bool }
     /// Its workers' outcomes go to its orchestrator (`AppModel.setRelay`).

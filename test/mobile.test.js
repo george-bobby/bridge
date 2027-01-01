@@ -37,7 +37,7 @@ test.before(async () => {
 
 test.after(async () => {
   await stopServer(server);
-  fs.rmSync(tmp, { recursive: true, force: true });
+  for (const d of [tmp, `${tmp}-worktrees`]) fs.rmSync(d, { recursive: true, force: true });
 });
 
 

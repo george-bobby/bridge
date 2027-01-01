@@ -88,7 +88,7 @@ function where() {
 }
 
 /**
- * Write the rules in force, {{USER}} and {{BRIDGE}} filled as in a session's
+ * Write the rules in force, {{USER}}, {{BRIDGE}} and {{WORKTREES}} filled as in a session's
  * prompt, into every agent's own instructions: a file ~/.claude/CLAUDE.md
  * imports (Claude Code), a block in ~/.codex/AGENTS.md, a Cursor user rule
  * (Cursor, Devin: it reads CLAUDE.md but not its imports, so once). Blank
@@ -102,8 +102,8 @@ function connect() {
   failed = [];
   if (!ownsHome()) return;
   const text = current();
-  const { fill, USER, BRIDGE } = require("./jobs"); // here: jobs requires this module
-  const body = text && `## Common rules\n\n${fill(text, { USER, BRIDGE })}`;
+  const { fill, USER, BRIDGE, WORKTREES } = require("./jobs"); // here: jobs requires this module
+  const body = text && `## Common rules\n\n${fill(text, { USER, BRIDGE, WORKTREES })}`;
   const [claude, codex, cursor] = homes().map((f) => f.path);
   const writes = [
     [claude, () => claudeImport(path.basename(claude), BEGIN, END, body)],
@@ -121,4 +121,4 @@ function connect() {
   if (!failed.length) written = text;
 }
 
-module.exports = { get, save, reset, block, connect, inHome, FILE, DEFAULT };
+module.exports = { get, save, reset, block, connect, inHome, defaults, FILE, DEFAULT };

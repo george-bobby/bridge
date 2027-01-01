@@ -24,7 +24,9 @@ report.md, system.md}` and `data/tasks/{decisions.json, todos.json, events.log}`
 
 ## Defaults
 
-- **Worktrees**: `<repo>-worktrees/<branch without its user/>`,
+- **Worktrees**: `<bridge>-worktrees/<project>/<branch without its user/>`, one
+  folder beside Bridge's checkout, so Bridge keeps every checkout it made in one
+  place (not inside it: Claude Code and Cursor read every parent's AGENTS.md),
   on branches named from the task or Linear issue (`-2`, `-3` when taken). Setup is the
   worker's, following the repo's CLAUDE.md.
 - **Permissions**: Bypass permissions, where Bridge holds nothing back: the
