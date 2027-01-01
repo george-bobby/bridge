@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 // A session's subagents and background commands (server/stream.js folds
-// Claude's task_* events into each message's `tasks`): the strip over the
+// Claude's task_* events into each message's `tasks`): the button over the
 // composer, its list, a card in the transcript where each one started, and
 // a tab per task with the subagent's own steps or the command's live output.
 
@@ -169,7 +169,7 @@ struct TaskMetrics: View {
     }
 }
 
-// MARK: - Strip over the composer
+// MARK: - Button over the composer
 
 /// What's running beside the chat and what Bridge watches for it (Watches.swift),
 /// one click from the list. Subagents lead; a background command counts only
