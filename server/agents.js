@@ -44,7 +44,10 @@ function command(agent, { workdir, sessionId, permissionMode, model, window = 0 
     const ownServers = fs.existsSync(path.join(workdir, ".cursor", "mcp.json"));
     const args = ["-p", "--output-format", "stream-json", "--stream-partial-output", "--trust", ...(ownServers ? [] : ["--approve-mcps"]), "--workspace", workdir];
     // Cursor has no edits-only mode: --force lets it edit and run commands.
+    // Auto is its auto-review: a classifier runs safe calls, and the rest,
+    // which would prompt, are refused headless.
     if (full || permissionMode === "acceptEdits") args.push("--force");
+    else if (permissionMode === "auto") args.push("--auto-review");
     else if (permissionMode === "plan") args.push("--mode", "plan");
     if (sessionId) args.push("--resume", sessionId);
     if (model) args.push("--model", model);
@@ -418,16 +421,19 @@ function cursorName(id) {
  * is Read Only (it asks before editing or running anything with effects),
  * accept-edits is Auto (edits and commands in the workspace, it asks to go
  * further: the network, a push, outside its roots), full access is Full
- * Access (no sandbox, it never asks). Plan is Codex's own plan mode (the
- * turn's `collaborationMode`) in the Read Only preset. What it asks reaches
- * Bridge as a can_use_tool control request (appServer).
+ * Access (no sandbox, it never asks). Auto is accept-edits with Codex's
+ * auto review (`--approve-for-me`): its reviewer model, not you, decides
+ * each escalation, and a rejection goes back to the model. Plan is Codex's
+ * own plan mode (the turn's `collaborationMode`) in the Read Only preset.
+ * What it asks reaches Bridge as a can_use_tool control request (appServer).
  */
 function codexAccess(permissionMode, writable) {
   if (permissionMode === "bypassPermissions") return { sandboxPolicy: { type: "dangerFullAccess" }, approvalPolicy: "never" };
-  if (permissionMode !== "acceptEdits") return { sandboxPolicy: { type: "readOnly", networkAccess: false }, approvalPolicy: "on-request" };
+  const approvalsReviewer = permissionMode === "auto" ? "auto_review" : "user";
+  if (permissionMode !== "acceptEdits" && permissionMode !== "auto") return { sandboxPolicy: { type: "readOnly", networkAccess: false }, approvalPolicy: "on-request", approvalsReviewer };
   // The shared memory and the task folder sit outside the worktree: memory
   // proposals and the report must be writable.
-  return { sandboxPolicy: { type: "workspaceWrite", writableRoots: writable, networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false }, approvalPolicy: "on-request" };
+  return { sandboxPolicy: { type: "workspaceWrite", writableRoots: writable, networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false }, approvalPolicy: "on-request", approvalsReviewer };
 }
 
 /** A can_use_tool control request, as Claude Code sends one: what jobs.onAsk turns into a card. */
@@ -796,7 +802,8 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
           planMode = ((r2.collaborationMode || {}).mode || "") === "plan";
         };
         if (thread) return rpc.request("thread/resume", { threadId: thread, cwd: workdir, excludeTurns: true }, (r2, e2) => (e2 ? fail(e2) : (opened(r2), go())));
-        return rpc.request("thread/start", { cwd: workdir, approvalPolicy: codexAccess(mode).approvalPolicy, ...(model ? { model } : {}) }, (r2, e2) => {
+        const { approvalPolicy, approvalsReviewer } = codexAccess(mode);
+        return rpc.request("thread/start", { cwd: workdir, approvalPolicy, ...(approvalsReviewer ? { approvalsReviewer } : {}), ...(model ? { model } : {}) }, (r2, e2) => {
           if (e2) return fail(e2);
           thread = (r2.thread || {}).id || "";
           opened(r2);
@@ -874,8 +881,10 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
 // writes a plan and asks to leave plan mode, which comes to you (or relay) as
 // ExitPlanMode; approved, it builds on in the mode it was approved into.
 // Manual is Ask (it reads and answers): over ACP Devin has no mode that asks
-// before every edit, and its Code mode edits without asking.
-const DEVIN_MODES = { plan: "plan", manual: "ask", acceptEdits: "accept-edits", bypassPermissions: "bypass" };
+// before every edit, and its Code mode edits without asking. Auto is Smart:
+// edits in the folder run, a fast model runs the calls it judges safe, the
+// rest ask.
+const DEVIN_MODES = { plan: "plan", manual: "ask", acceptEdits: "accept-edits", auto: "smart", bypassPermissions: "bypass" };
 
 // Devin's tools under Claude Code's names, so the transcript, the task list and
 // the subagent cards read them the same way.
@@ -1234,7 +1243,7 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
      * Bridge's answer to a permission request (Claude's shape, { behavior,
      * message }): allowed once or rejected once. A plan approved leaves plan
      * mode into `to`, the mode it builds in: bypass, else accept-edits (Devin
-     * offers no other).
+     * offers no other), which Auto then turns to Smart.
      */
     answer(id, response = {}, to = "") {
       const w = waiting.get(id);
@@ -1245,6 +1254,7 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
       const pick = w.options.find((o) => o.optionId === want) || w.options.find((o) => o.kind === (allow ? "allow_once" : "reject_once"));
       if (w.plan && !allow) refused.set(w.call, response.message || "Plan not approved");
       send({ jsonrpc: "2.0", id: w.rpc, result: { outcome: pick ? { outcome: "selected", optionId: pick.optionId } : { outcome: "cancelled" } } });
+      if (want && to === "auto") call("session/set_mode", { sessionId: sid, modeId: DEVIN_MODES.auto }, () => []);
       return [];
     },
     /** The child closed its stdout before the turn's answer. */

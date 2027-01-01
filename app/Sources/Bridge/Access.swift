@@ -3,11 +3,11 @@ import SwiftUI
 
 // MARK: - Access mode
 
-/// The four permission modes, and what each means for the agent at hand:
+/// The five permission modes, and what each means for the agent at hand:
 /// each runs as the agent's own mode (server/agents.js `command`), and what
 /// the agent asks comes to you as its card; Bridge adds no asks of its own.
 enum AccessMode: String, CaseIterable, Identifiable {
-    case plan, manual, acceptEdits, bypassPermissions
+    case plan, manual, acceptEdits, auto, bypassPermissions
     var id: String { rawValue }
     static func of(_ s: String) -> AccessMode { AccessMode(rawValue: s) ?? .bypassPermissions }
 
@@ -16,6 +16,7 @@ enum AccessMode: String, CaseIterable, Identifiable {
         case .plan: return "Plan mode"
         case .manual: return "Ask before acting"
         case .acceptEdits: return "Accept edits"
+        case .auto: return "Auto"
         case .bypassPermissions: return "Bypass permissions"
         }
     }
@@ -24,6 +25,7 @@ enum AccessMode: String, CaseIterable, Identifiable {
         case .plan: return "Plan"
         case .manual: return "Ask first"
         case .acceptEdits: return "Accept edits"
+        case .auto: return "Auto"
         case .bypassPermissions: return "Bypass permissions"
         }
     }
@@ -32,6 +34,7 @@ enum AccessMode: String, CaseIterable, Identifiable {
         case .plan: return "map"
         case .manual: return "hand.raised"
         case .acceptEdits: return "pencil.and.outline"
+        case .auto: return "wand.and.stars"
         case .bypassPermissions: return "bolt.shield"
         }
     }
@@ -40,28 +43,33 @@ enum AccessMode: String, CaseIterable, Identifiable {
         case .plan: return T.purple
         case .manual: return T.text2
         case .acceptEdits: return T.green
+        case .auto: return T.accent
         case .bypassPermissions: return T.orange
         }
     }
 
     func detail(_ a: AgentKind) -> String {
         switch (a, self) {
-        case (.claude, .plan): return "Reads and plans, changes nothing. Ends by asking you to approve its plan, then builds it."
-        case (.claude, .manual): return "Asks you before every tool call it isn't already allowed to make."
-        case (.claude, .acceptEdits): return "Edits files freely. Other tool calls it isn't already allowed to make come to you as Allow / Deny cards."
-        case (.claude, .bypassPermissions): return "Runs everything without asking, outward writes too (Slack, PRs, Linear): the agent's own judgment decides."
-        case (.codex, .plan): return "Codex's plan mode, read-only: asks what it needs, then asks you to approve its plan and builds it."
-        case (.codex, .manual): return "Read-only sandbox: asks you before it edits a file or runs anything that needs more."
-        case (.codex, .acceptEdits): return "Workspace-write sandbox: edits and runs commands in the folder, asks you before the network or anything outside it."
-        case (.codex, .bypassPermissions): return "No sandbox and no approvals. Bridge's guard doesn't apply to Codex."
-        case (.cursor, .plan): return "Cursor's plan mode: analyses and proposes, no edits."
-        case (.cursor, .manual): return "Without --force: Cursor refuses commands it isn't allowed to run."
-        case (.cursor, .acceptEdits): return "--force: edits and runs commands (Cursor has no edits-only mode)."
-        case (.cursor, .bypassPermissions): return "--force: everything runs unless explicitly denied."
-        case (.devin, .plan): return "Devin's plan mode: reads and plans, then asks you to approve its plan and builds it."
-        case (.devin, .manual): return "Ask mode: reads and answers; it has no tools that change anything."
-        case (.devin, .acceptEdits): return "Code mode: edits in the folder run; commands and the rest come to you as Allow / Deny cards."
-        case (.devin, .bypassPermissions): return "Bypass mode: every tool runs without asking. Bridge's guard doesn't apply to Devin."
+        case (.claude, .plan): return "Plans, changes nothing; builds once you approve."
+        case (.claude, .manual): return "Asks before every call it isn't already allowed to make."
+        case (.claude, .acceptEdits): return "Edits freely; asks before commands and the rest."
+        case (.claude, .auto): return "A safety check runs routine calls; risky ones are held."
+        case (.claude, .bypassPermissions): return "Runs everything unasked, outward writes too."
+        case (.codex, .plan): return "Codex's plan mode, read-only; builds once approved."
+        case (.codex, .manual): return "Read-only sandbox; asks before edits and commands."
+        case (.codex, .acceptEdits): return "Works in the folder; asks to go beyond it."
+        case (.codex, .auto): return "Works in the folder; its reviewer decides the rest."
+        case (.codex, .bypassPermissions): return "No sandbox, no approvals, no Bridge guard."
+        case (.cursor, .plan): return "Cursor's plan mode: proposes, edits nothing."
+        case (.cursor, .manual): return "Refuses commands it isn't allowed to run."
+        case (.cursor, .acceptEdits): return "Edits and runs commands (no edits-only mode)."
+        case (.cursor, .auto): return "Its auto-review runs safe calls, refuses the rest."
+        case (.cursor, .bypassPermissions): return "Runs everything unless explicitly denied."
+        case (.devin, .plan): return "Devin's plan mode; builds once you approve."
+        case (.devin, .manual): return "Ask mode: reads and answers, changes nothing."
+        case (.devin, .acceptEdits): return "Edits in the folder; asks before commands."
+        case (.devin, .auto): return "Smart: runs what a model judges safe, asks the rest."
+        case (.devin, .bypassPermissions): return "Runs every tool unasked, no Bridge guard."
         }
     }
 
@@ -72,13 +80,16 @@ enum AccessMode: String, CaseIterable, Identifiable {
         case (.codex, .plan): return "plan mode, read-only, approvals on-request"
         case (.codex, .manual): return "sandbox read-only, approvals on-request"
         case (.codex, .acceptEdits): return "sandbox workspace-write, approvals on-request"
+        case (.codex, .auto): return "sandbox workspace-write, approvals reviewer auto_review"
         case (.codex, .bypassPermissions): return "sandbox danger-full-access"
         case (.cursor, .plan): return "--mode plan"
         case (.cursor, .manual): return "no --force"
+        case (.cursor, .auto): return "--auto-review"
         case (.cursor, _): return "--force"
         case (.devin, .plan): return "session mode plan"
         case (.devin, .manual): return "session mode ask"
         case (.devin, .acceptEdits): return "session mode accept-edits"
+        case (.devin, .auto): return "session mode smart"
         case (.devin, .bypassPermissions): return "session mode bypass"
         }
     }
@@ -153,8 +164,7 @@ struct AccessPanel: View {
                 .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(m.tint.opacity(0.12)))
             VStack(alignment: .leading, spacing: 3.z) {
                 Text(m.label).font(T.ui(13, .medium)).foregroundStyle(m == .bypassPermissions ? T.orange : T.text)
-                Text(m.detail(agent)).font(T.ui(11.5)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true)
-                Text(m.flag(agent)).font(T.mono(10)).foregroundStyle(T.text3).lineLimit(1)
+                Text(m.detail(agent)).font(T.ui(11.5)).foregroundStyle(T.text2).lineLimit(1)
             }
             Spacer(minLength: 4.z)
             Image(systemName: "checkmark").font(T.ui(11, .bold)).foregroundStyle(T.accent).opacity(m == mode ? 1 : 0).padding(.top, 7.z)
@@ -162,5 +172,6 @@ struct AccessPanel: View {
         .padding(.horizontal, 8.z).padding(.vertical, 8.z)
         .background(RoundedRectangle(cornerRadius: 8.z, style: .continuous).fill(highlighted ? T.selected : .clear))
         .contentShape(Rectangle())
+        .help(m.flag(agent))
     }
 }

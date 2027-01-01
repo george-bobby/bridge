@@ -168,8 +168,38 @@ test("a resumed Devin session skips its replay, takes the chat's mode and model,
   }
   d.feed({ jsonrpc: "2.0", id: 8, method: "fs/read_text_file", params: {} });
   assert.equal(d.sent.at(-1).error.code, -32601, "files and terminals were never offered");
-  const result = d.reply({ stopReason: "end_turn" }).at(-1);
+  // Approved into Auto: accept-edits, then Smart for the rest of the turn.
+  d.feed(d.update({ sessionUpdate: "tool_call", toolCallId: "x-auto", title: "Exit plan mode", kind: "switch_mode", rawInput: { plan: "Cache the search." } }, { "cognition.ai/inferenceToolName": "exit_plan_mode" }));
+  const auto = d.feed({ jsonrpc: "2.0", id: "p-auto", method: "session/request_permission", params: { sessionId: "s1", toolCall: { toolCallId: "x-auto" }, options: planOptions } }).at(-1);
+  d.ad.answer(auto.request_id, { behavior: "allow" }, "auto");
+  assert.equal(d.sent.at(-2).result.outcome.optionId, "plan_accept_edits");
+  assert.deepEqual([d.last().method, d.last().params], ["session/set_mode", { sessionId: "s1", modeId: "smart" }]);
+  d.feed({ jsonrpc: "2.0", id: d.last().id, result: {} });
+  const result = d.feed({ jsonrpc: "2.0", id: d.sent.filter((m) => m.method === "session/prompt").at(-1).id, result: { stopReason: "end_turn" } }).at(-1);
   assert.equal(result.acu, 0, "the replayed turn's ACUs aren't this one's");
+});
+
+test("Auto runs as each agent's own reviewed mode: Codex's auto review, Cursor's auto-review, Devin's Smart", () => {
+  const sent = [];
+  const ad = agents.adapter("codex", { send: (m) => sent.push(m), workdir: "/w", permissionMode: "auto", memoryDir: "/mem", taskDir: "/task" });
+  const last = () => sent.filter((m) => m.method && m.id != null).at(-1);
+  const reply = (result) => ad.line(JSON.stringify({ jsonrpc: "2.0", id: last().id, result }));
+  ad.prompt("Go.");
+  reply({});
+  assert.deepEqual(last().params, { cwd: "/w", approvalPolicy: "on-request", approvalsReviewer: "auto_review" }, "thread/start");
+  reply({ thread: { id: "th1" } });
+  const turn = last().params;
+  assert.deepEqual([turn.sandboxPolicy.type, turn.approvalPolicy, turn.approvalsReviewer], ["workspaceWrite", "on-request", "auto_review"], "the folder, its reviewer deciding escalations");
+
+  const cursor = agents.command("cursor", { workdir: tmp, permissionMode: "auto" }).args;
+  assert.ok(cursor.includes("--auto-review") && !cursor.includes("--force"), "Cursor's classifier, never --force");
+  assert.ok(!agents.command("cursor", { workdir: tmp, permissionMode: "acceptEdits" }).args.includes("--auto-review"));
+
+  const d = devin({ permissionMode: "auto" });
+  d.ad.prompt("Go.");
+  d.reply({});
+  d.reply({ sessionId: "s1", modes: modes("accept-edits"), configOptions: [] });
+  assert.deepEqual(d.last().params, { sessionId: "s1", modeId: "smart" });
 });
 
 test("what Devin asks goes to Bridge and is allowed once; a session Devin can't open fails the turn with its reason", () => {
@@ -296,7 +326,7 @@ test("Codex over its app server: the reply streams as deltas, each call's prompt
   assert.equal(last().method, "initialize");
   reply({ userAgent: "codex" });
   assert.equal(sent.at(-2).method, "initialized");
-  assert.deepEqual(last().params, { cwd: "/w", approvalPolicy: "on-request", model: "gpt-6-luna" }, "thread/start");
+  assert.deepEqual(last().params, { cwd: "/w", approvalPolicy: "on-request", approvalsReviewer: "user", model: "gpt-6-luna" }, "thread/start");
   assert.equal(sent[0].params.capabilities.experimentalApi, true, "plan mode and its questions are experimental");
   const opened = reply({ thread: { id: "th1" }, model: "gpt-6-luna" });
   assert.deepEqual(opened[0], { type: "system", subtype: "init", session_id: "th1", bridgeAgent: "codex" }, "the thread id goes to the chat with the prompt");
