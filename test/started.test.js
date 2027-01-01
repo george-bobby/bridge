@@ -130,4 +130,7 @@ test("a long message gets a note to list each ask", () => {
   assert.match(asksLine("user", "x".repeat(300)), /list each separate ask/);
   assert.equal(asksLine("relay", "x".repeat(300)), "");
   assert.equal(asksLine("user", `/compact ${"x".repeat(300)}`), "");
+  assert.equal(asksLine("user", "[from Alex]\nfirst\n\n---\n\n[from the orchestrator]\nsecond"), "", "queued ones together, each short");
+  assert.match(asksLine("user", `[from Alex]\nfirst\n\n---\n\n[from Alex]\n${"y".repeat(300)}`), /list each separate ask/);
+  assert.equal(asksLine("user", `[from Alex]\nfirst\n\n---\n\n[from the orchestrator]\n${"y".repeat(300)}`), "", "the orchestrator's isn't yours");
 });

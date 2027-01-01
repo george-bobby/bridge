@@ -352,9 +352,13 @@ const routingLine = (role, sender) =>
 
 // A long message (dictated, it's often several asks in one): each goes on the chat's task list (server/plan.js).
 const ASKS_LINE = "(Bridge: list each separate ask in this message as a task-list item first.)";
+// Queued messages sent together (jobs.js `together`) are judged each on its own, without their `[from …]` lines; the orchestrator's among them aren't yours.
 const asksLine = (sender, text) => {
   const s = String(text || "");
-  return sender === "user" && !/^\/[\w:.-]+/.test(s) && (s.length > 280 || s.split("\n").filter((l) => l.trim()).length >= 3) ? ASKS_LINE : "";
+  if (sender !== "user" || /^\/[\w:.-]+/.test(s)) return "";
+  const long = (part) => part.length > 280 || part.split("\n").filter((l) => l.trim()).length >= 3;
+  const parts = s.split("\n\n---\n\n").filter((part) => !part.startsWith("[from the orchestrator]\n"));
+  return parts.some((part) => long(part.replace(/^\[from [^\]\n]+\]\n/, ""))) ? ASKS_LINE : "";
 };
 
 /**
