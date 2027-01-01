@@ -156,7 +156,7 @@ test("what Bridge adds to every call stays small", () => {
   // /tmp), the checkout wherever it was cloned, HOME wherever the test set it.
   const real = (s) =>
     [
-      [`${path.dirname(process.env.BRIDGE_DATA_DIR)}-worktrees`, "/Users/someone/Development/bridge-worktrees"],
+      [path.join(path.dirname(process.env.BRIDGE_DATA_DIR), "worktrees"), "/Users/someone/Development/bridge/worktrees"],
       [process.env.BRIDGE_DATA_DIR, "/Users/someone/Development/bridge/data"],
       [path.resolve(__dirname, ".."), "/Users/someone/Development/bridge"],
       [os.homedir(), "/Users/someone"],

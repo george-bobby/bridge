@@ -51,7 +51,10 @@ struct ImportSheet: View {
 
     func inTarget(_ c: HistoryChat) -> Bool {
         guard let p = target, !p.root, !c.cwd.isEmpty else { return true }
-        return [p.path, p.worktrees].contains { !$0.isEmpty && (c.cwd == $0 || c.cwd.hasPrefix($0 + "/")) }
+        let under = { (dir: String) in !dir.isEmpty && (c.cwd == dir || c.cwd.hasPrefix(dir + "/")) }
+        // The worktrees folder sits inside Bridge's checkout: another project's worktree is that project's.
+        if model.projects.contains(where: { $0.id != p.id && under($0.worktrees) }) { return false }
+        return under(p.path) || under(p.worktrees)
     }
 
     var shown: [HistoryChat] {

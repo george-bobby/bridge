@@ -1692,6 +1692,7 @@ server.listen(PORT, "127.0.0.1", () => {
     require("./tokens").rtkCursorFix();
     // Cursor and Devin read hooks only from their files: the guard goes there.
     require("./home").guardHooks();
+    require("./projects").shield();
   }
   require("./paseo").boot();
   require("./mobile").boot();

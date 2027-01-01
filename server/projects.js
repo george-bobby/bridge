@@ -3,10 +3,11 @@
  *
  * A project is a name and a git checkout. Every session belongs to one: the
  * one you dragged it to, else the one whose checkout (or worktree folder) it
- * runs in. Every worktree Bridge makes lives in one folder beside Bridge's
- * own checkout, a subfolder per project: `<bridge>-worktrees/<project id>/<branch>`.
- * Beside it, not inside: Claude Code and Cursor read every AGENTS.md in a
- * folder's parents, so a worktree inside the checkout would carry Bridge's.
+ * runs in. Every worktree Bridge makes lives in Bridge's own checkout, a
+ * subfolder per project: `<bridge>/worktrees/<project id>/<branch>`
+ * (git-ignored). Claude Code and Cursor read AGENTS.md in a folder's parents,
+ * so Bridge's would ride along: Claude sessions there exclude it
+ * (session.js `sessionSettings`), Cursor through `shield()`'s .cursorignore.
  * Anything else is "Default": not a repo, just a folder (set in the
  * app, else DEFAULT_DIR, else your home) for general questions and one-off
  * work. Default is listed first; it can be renamed and pointed at another
@@ -42,10 +43,27 @@ const DEFAULT = "default";
 const ROOT_FILE = path.join(env.dataDir, "default.json");
 const rootPrefs = () => readJson(ROOT_FILE, {}) || {};
 
-/** Where worktrees go: beside the folder that holds the data folder, so a scratch data dir gets scratch worktrees. */
-const WORKTREES = `${path.dirname(env.dataDir)}-worktrees`;
+/** The folder holding the data folder: normally Bridge's checkout. */
+const HOLDER = path.dirname(env.dataDir);
+/** Where worktrees go: `worktrees/` beside the data folder, so a scratch data dir gets scratch worktrees. */
+const WORKTREES = path.join(HOLDER, "worktrees");
 /** A project's worktree folder (`repo`: a checkout that is no project goes by its folder name). */
 const worktrees = (p) => path.join(WORKTREES, p.id || path.basename(String(p.path || p)));
+
+/**
+ * Keep the checkout's own AGENTS.md out of Cursor sessions in its worktrees:
+ * Cursor loads every AGENTS.md from its workspace up to `/` and skips only a
+ * file a .cursorignore above it names. Anchored, so each worktree's own copy
+ * stays; Cursor in the checkout itself loses it too. Nothing without an AGENTS.md.
+ */
+function shield(dir = HOLDER) {
+  if (!fs.existsSync(path.join(dir, "AGENTS.md"))) return false;
+  const file = path.join(dir, ".cursorignore");
+  const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  if (text.split("\n").some((l) => l.trim() === "/AGENTS.md")) return false;
+  fs.writeFileSync(file, `${text}${text && !text.endsWith("\n") ? "\n" : ""}/AGENTS.md\n`);
+  return true;
+}
 
 const expand = (d) => path.resolve(String(d).replace(/^~(?=$|\/)/, os.homedir()));
 
@@ -317,4 +335,4 @@ function of(run, meta = {}) {
 const orchestratorId = (projectId) => (!projectId || projectId === DEFAULT ? "orchestrator" : `orchestrator-${projectId}`);
 const isOrchestrator = (runId) => runId === "orchestrator" || String(runId || "").startsWith("orchestrator-");
 
-module.exports = { WORKTREES, worktrees, withRoot, get, add, update, remove, of, folders, rootDir, automation, DEFAULT, orchestratorId, isOrchestrator, FILE, checkMcp, checkAgents };
+module.exports = { WORKTREES, worktrees, shield, withRoot, get, add, update, remove, of, folders, rootDir, automation, DEFAULT, orchestratorId, isOrchestrator, FILE, checkMcp, checkAgents };
