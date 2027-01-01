@@ -173,7 +173,7 @@ const flt = (n, v) => {
 const secs = (iso) => Date.parse(iso) / 1000;
 
 /** The CLI's user_status cache: UserStatus with its plan_status (13). */
-function devinCache({ used, limit, fetched = "2026-12-24T18:29:00Z" }) {
+function devinCache({ used, limit, fetched = "2026-12-24T18:29:00Z", start = "2026-09-04T08:00:00Z" }) {
   const status = Buffer.concat([
     num(1, 1),
     str(3, "Alex Rivera"),
@@ -184,7 +184,7 @@ function devinCache({ used, limit, fetched = "2026-12-24T18:29:00Z" }) {
     msg(
       13,
       msg(1, num(1, 12), str(2, "Cognition Platform (Enterprise)"), num(9, -1), msg(33, num(1, 1), str(5, "acme.devinenterprise.com"), str(8, "Acme"))),
-      msg(2, num(1, secs("2026-09-04T08:00:00Z"))),
+      msg(2, num(1, secs(start))),
       msg(3, num(1, secs("2027-09-04T08:00:00Z"))),
       num(8, -1),
       ...(used == null ? [] : [dbl(19, used)]),
@@ -196,7 +196,7 @@ function devinCache({ used, limit, fetched = "2026-12-24T18:29:00Z" }) {
   return { version: 1, identity_digest: "0000", fetched_at_secs: secs(fetched), payload: status.toString("base64") };
 }
 
-test("Devin: the month's ACUs against the limit, resetting on the 1st at plan_start's hour", () => {
+test("Devin: the month's ACUs against the limit, resetting on plan_start's day and hour", () => {
   const r = devinResult(devinCache({ used: 388.97, limit: 1500 }), Date.parse("2026-12-24T18:30:00Z"));
   assert.equal(r.plan, "Enterprise", "of Cognition Platform (Enterprise)");
   assert.equal(r.account, "alex@acme.dev");
@@ -205,23 +205,40 @@ test("Devin: the month's ACUs against the limit, resetting on the 1st at plan_st
   const w = r.windows[0];
   assert.equal(w.label, "Monthly ACUs");
   assert.equal(Math.round(w.usedPct), 26, "the CLI's /usage: 388.97 of 1500.00 ACUs · 26% used");
-  assert.equal(w.resetsAt, Date.parse("2027-01-01T08:00:00Z"));
+  assert.equal(w.resetsAt, Date.parse("2027-01-04T08:00:00Z"));
   assert.equal(w.duration, 31 * 86400);
   assert.equal(w.amount, "388.97 of 1,500.00 ACUs");
   assert.deepEqual(r.details, [], "no row repeating the window");
 });
 
-test("Devin: before plan_start's hour on the 1st, the old cycle still runs", () => {
-  const r = devinResult(devinCache({ used: 1200, limit: 1500, fetched: "2027-01-01T06:00:00Z" }), Date.parse("2027-01-01T07:00:00Z"));
+test("Devin: on Jan 1 the cycle from Dec 4 still runs, to Jan 4 at plan_start's hour", () => {
+  const r = devinResult(devinCache({ used: 1490.91, limit: 1500, fetched: "2027-01-01T09:07:00Z" }), Date.parse("2027-01-01T09:10:00Z"));
+  assert.equal(Math.round(r.windows[0].usedPct), 99, "Devin's dashboard: 1,490 / 1,500 (99%) since Dec 4");
+  assert.equal(r.windows[0].resetsAt, Date.parse("2027-01-04T08:00:00Z"));
+  assert.equal(r.windows[0].duration, 31 * 86400);
+});
+
+test("Devin: before plan_start's hour on its day, the old cycle still runs", () => {
+  const r = devinResult(devinCache({ used: 1200, limit: 1500, fetched: "2027-01-04T06:00:00Z" }), Date.parse("2027-01-04T07:00:00Z"));
   assert.equal(r.windows[0].usedPct, 80);
-  assert.equal(r.windows[0].resetsAt, Date.parse("2027-01-01T08:00:00Z"));
+  assert.equal(r.windows[0].resetsAt, Date.parse("2027-01-04T08:00:00Z"));
 });
 
 test("Devin: a cache from before the reset shows the new cycle without a figure", () => {
-  const r = devinResult(devinCache({ used: 1200, limit: 1500, fetched: "2026-12-31T22:00:00Z" }), Date.parse("2027-01-02T10:00:00Z"));
+  const r = devinResult(devinCache({ used: 1200, limit: 1500, fetched: "2027-01-03T22:00:00Z" }), Date.parse("2027-01-05T10:00:00Z"));
   assert.equal(r.windows[0].usedPct, null);
-  assert.equal(r.windows[0].resetsAt, Date.parse("2027-02-01T08:00:00Z"));
+  assert.equal(r.windows[0].resetsAt, Date.parse("2027-02-04T08:00:00Z"));
   assert.deepEqual(r.details, [{ label: "Plan usage", value: "Devin hasn't run since this cycle began", info: true }]);
+});
+
+test("Devin: a plan_start on the 31st resets on a shorter month's last day", () => {
+  const cache = devinCache({ used: 100, limit: 1500, fetched: "2027-02-10T00:00:00Z", start: "2026-08-31T08:00:00Z" });
+  const feb = devinResult(cache, Date.parse("2027-02-10T00:00:00Z")).windows[0];
+  assert.equal(feb.resetsAt, Date.parse("2027-02-28T08:00:00Z"), "Jan 31 to Feb 28");
+  assert.equal(feb.duration, 28 * 86400);
+  const mar = devinResult(cache, Date.parse("2027-03-01T00:00:00Z")).windows[0];
+  assert.equal(mar.resetsAt, Date.parse("2027-03-31T08:00:00Z"), "Feb 28 to Mar 31, back on the 31st");
+  assert.equal(mar.duration, 31 * 86400);
 });
 
 test("Devin: no ACU limit is a note with the month's ACUs, no window", () => {
