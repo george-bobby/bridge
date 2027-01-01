@@ -280,6 +280,54 @@ test("a report rewritten with nothing new isn't relayed again; a new status is",
   await waitFor(async () => (await relays()) === 3, 15000, "new status relayed");
 });
 
+test("an OUTCOME still queued behind a busy orchestrator: a newer one replaces it, and a routine one rides along once its worker starts again", async (t0) => {
+  await relay(true);
+  const orch = `orchestrator-${(await api("GET", "/api/projects")).projects.find((p) => !p.root).id}`;
+  t0.after(async () => {
+    release(orch);
+    await waitFor(idle(orch), 15000, "orchestrator idle");
+    release(orch, false);
+    await relay(false);
+  });
+  await waitFor(idle(orch), 15000, "orchestrator idle");
+  const relays = async (id) => (((await api("GET", `/api/runs/${orch}`)).run || {}).messages || []).filter((m) => m.role === "relay" && m.text.includes(id));
+  const busy = async () => {
+    release(orch, false);
+    assert.equal((await api("POST", `/api/runs/${orch}/followup`, { text: "stub:wait=60" })).ok, true);
+    await waitFor(async () => !(await idle(orch)()), 10000, "orchestrator busy");
+  };
+
+  // Routine: ready for review, then its worker goes on (the orchestrator's review, a PR wake): no orchestrator turn for the old report.
+  await busy();
+  const a = await spawnTask("queued routine", "stub:report=ready-for-review");
+  await waitFor(idle(a.taskId), 15000, "worker idle");
+  assert.equal((await api("POST", `/api/runs/${a.taskId}/followup`, { text: "stub:tldr=Fixed what the review found." })).ok, true);
+  await waitFor(() => eventsOf(a.taskId).some((e) => e.name === "relay-quiet" && /still queued/.test(e.text)), 15000, "the old report rides along");
+  await waitFor(idle(a.taskId), 15000, "worker idle");
+  const turns = async () => (((await api("GET", `/api/runs/${orch}`)).run || {}).messages || []).filter((m) => m.role === "assistant").length;
+  const before = await turns();
+  release(orch);
+  await waitFor(idle(orch), 15000, "orchestrator idle");
+  await new Promise((r) => setTimeout(r, 800));
+  assert.equal(await turns(), before, "no turn for reports that only ride along");
+  assert.equal((await relays(a.taskId)).length, 0);
+
+  // One that asks keeps its turn, and a newer OUTCOME for the same worker takes its place in the queue.
+  await busy();
+  const b = await spawnTask("queued ask", "stub:report=needs-input\nstub:question=Keep the old route?");
+  await waitFor(idle(b.taskId), 15000, "worker idle");
+  assert.ok(!eventsOf(b.taskId).some((e) => e.name === "relay-quiet"));
+  assert.equal((await api("POST", `/api/runs/${b.taskId}/followup`, { text: "stub:tldr=Asked again, naming the route.\nstub:question=Drop the flag too?" })).ok, true);
+  await waitFor(idle(b.taskId), 15000, "worker idle");
+  assert.ok(!eventsOf(b.taskId).some((e) => e.name === "relay-quiet"), "an ask never rides along");
+  release(orch);
+  const got = await waitFor(async () => (await relays(b.taskId))[0], 15000, "relayed");
+  await waitFor(idle(orch), 15000, "orchestrator idle");
+  assert.equal((await relays(b.taskId)).length, 1);
+  assert.match(got.text, /Asked again, naming the route\./);
+  assert.doesNotMatch(got.text, /Stub worker finished/, "the replaced OUTCOME is gone");
+});
+
 test("a report that only drops a note rides along; a new or reworded note wakes the orchestrator", async (t0) => {
   await relay(true);
   t0.after(() => relay(false));

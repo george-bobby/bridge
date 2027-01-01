@@ -461,7 +461,7 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
  * `by`: the orchestrator that sent it, kept on the queued item so it can
  * replace or withdraw its own (editQueued) and the turn says who it's from.
  */
-function startFollowup(runId, text, { config, label = "follow-up", role = "user", queue = false, schedule = "", by = "", parts = null }) {
+function startFollowup(runId, text, { config, label = "follow-up", role = "user", queue = false, schedule = "", by = "", parts = null, key = "", routine = false }) {
   if (!queue) retrying.delete(runId);
   const job = running.get(runId);
   const wait = waits(runId, config);
@@ -471,8 +471,9 @@ function startFollowup(runId, text, { config, label = "follow-up", role = "user"
   }
   if (wait || running.has(runId) || reserved.has(runId) || retrying.has(runId) || (queue && pending.has(runId))) {
     if (!queue && !wait) throw new Error("a job is already running in this chat");
-    const q = pending.get(runId) || [];
-    const item = { id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now(), ...(schedule ? { schedule } : {}), ...(by ? { by } : {}), ...(parts ? { parts } : {}) };
+    // A newer message with the same key (a worker's OUTCOME) takes the place of the one still waiting; notes riding along stay.
+    const q = (pending.get(runId) || []).filter((m) => !(key && m.key === key && !m.quiet));
+    const item = { id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now(), ...(schedule ? { schedule } : {}), ...(by ? { by } : {}), ...(key ? { key } : {}), ...(routine ? { routine } : {}), ...(parts ? { parts } : {}) };
     if (label === "retry") q.unshift(item);
     else q.push(item);
     pending.set(runId, q);
@@ -664,6 +665,18 @@ function ride(runId, text, key) {
   q.push({ id: crypto.randomUUID().slice(0, 8), text, label: "relay", role: "relay", at: Date.now(), quiet: true, key });
   pending.set(runId, q);
   queueChanged(runId);
+}
+/**
+ * A routine message still waiting under `key` (a worker's ready-for-review
+ * OUTCOME) whose worker has started another turn: that turn reports again,
+ * so it only rides along now, opening no turn of its own.
+ */
+function quietQueued(runId, key) {
+  const m = (pending.get(runId) || []).find((x) => x.key === key && x.routine && !x.quiet);
+  if (!m) return false;
+  m.quiet = true;
+  queueChanged(runId);
+  return true;
 }
 /** A schedule's run in this chat still goes: its turn runs, or it waits in the queue. */
 const scheduleBusy = (runId, id) => (running.get(runId) || {}).schedule === id || (pending.get(runId) || []).some((m) => m.schedule === id);
@@ -1205,6 +1218,7 @@ module.exports = {
   startFollowup,
   together,
   ride,
+  quietQueued,
   answerAsk,
   defer,
   stop,
