@@ -138,6 +138,18 @@ final class MCPStore: ObservableObject {
         list(agent, run: run, project: project)["checking"].bool || loading.contains(Self.key(agent, run, project: project))
     }
 
+    /// The agents a role's MCP pick reaches (Claude's `--settings`, Codex's `-c`); Cursor and Devin load all of theirs.
+    static let pickAgents: [AgentKind] = [.claude, .codex]
+    /// What a role's pick offers: each of those agents' servers that are on, once by name.
+    func pickable(project: String? = nil) -> [MCPServer] {
+        var seen = Set<String>()
+        return Self.pickAgents.flatMap { servers($0, project: project).filter(\.enabled) }.filter { seen.insert($0.name).inserted }
+    }
+    func pickChecking(project: String? = nil) -> Bool { Self.pickAgents.contains { checking($0, project: project) } }
+    func loadPickable(project: String? = nil, refresh: Bool = false) async {
+        for a in Self.pickAgents where refresh || list(a, project: project).isNull { _ = await load(a, project: project, refresh: refresh) }
+    }
+
     /// Show this row as Checking: a Test on it, or a check that hasn't answered yet.
     func isChecking(_ s: MCPServer) -> Bool { testing.contains(s.id) || (s.enabled && s.checking && (s.status == "unknown" || s.status == "pending")) }
 

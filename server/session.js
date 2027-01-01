@@ -198,6 +198,14 @@ function mcpPolicy(role, config, project = "") {
   return own[key] || (harnessOf(config).mcp || {})[key] || "all";
 }
 
+/** The Codex servers a policy turns off for a session in `dir`: none for "all"; a
+ *  name `-c` can't say as one key (a dot, a quote) stays on (agents.command). */
+function codexMcpOff(policy, dir) {
+  if (policy === "all" || (!Array.isArray(policy) && policy !== "none")) return [];
+  const keep = new Set(policy === "none" ? [] : policy);
+  return require("./mcp").codexNames(dir).filter((n) => !keep.has(n) && /^[A-Za-z0-9_-]+$/.test(n));
+}
+
 /** A policy as Claude settings: "all" leaves your own config alone; anything
  *  else is an allowlist, which also covers claude.ai connectors, and stops
  *  Claude fetching those when none is listed. */
@@ -505,6 +513,7 @@ module.exports = {
   roleOf,
   mcpPolicy,
   guardCommand,
+  codexMcpOff,
   sessionSettings,
   fill,
   projectOf,

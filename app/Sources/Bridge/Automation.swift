@@ -101,13 +101,13 @@ struct ProjectAutomation: View {
             automation(p)
         }
         .onChange(of: model.projects) { pending.v = [:] }
-        .task(id: p.id) { if mcp.list(.claude, project: p.id).isNull { await mcp.load(.claude, project: p.id) } }
+        .task(id: p.id) { await mcp.loadPickable(project: p.id) }
         .task {
             if let out = try? await API.get("/api/github/accounts") { accounts.v = out["accounts"].array }
             if model.identity.isNull { await model.loadIdentity() }
         }
         .onReload { fresh in
-            _ = await mcp.load(.claude, project: p.id, refresh: fresh)
+            await mcp.loadPickable(project: p.id, refresh: fresh)
             if let out = try? await API.get("/api/github/accounts\(fresh ? "?refresh=1" : "")") { accounts.v = out["accounts"].array }
         }
     }
@@ -148,18 +148,18 @@ struct ProjectAutomation: View {
         SRow(title: "Workers", detail: "Default for new workers") { RolePicker(project: p, orchestrator: false) }
     }
 
-    /// The MCP servers its orchestrator and workers load (Claude sessions), over Settings › Servers'.
+    /// The MCP servers its orchestrator and workers load (Claude and Codex sessions), over Settings › Servers'.
     @ViewBuilder func mcpRows(_ p: Project) -> some View {
         ForEach(MCPRolesSection.roles, id: \.id) { r in mcpRow(p, r.id, title: r.id == "orchestrator" ? "Orchestrator's MCP servers" : "Workers' MCP servers") }
     }
 
     func mcpRow(_ p: Project, _ role: String, title: String) -> some View {
-        let servers = mcp.servers(.claude, project: p.id).filter { $0.enabled }
+        let servers = mcp.pickable(project: p.id)
         let own = p.j["mcp"][role], global = MCPPick(model.config["harness"]["mcp"][role])
         let pick = own.isNull ? global : MCPPick(own)
         let cost = MCPRolesSection.cost(pick, servers)
         return SRow(title: title, detail: cost.prefix(1).uppercased() + cost.dropFirst()) {
-            MCPPickButton(role: "\(p.id)-\(role)", pick: pick, servers: servers, checking: mcp.checking(.claude, project: p.id), inherited: global, follows: own.isNull,
+            MCPPickButton(role: "\(p.id)-\(role)", pick: pick, servers: servers, checking: mcp.pickChecking(project: p.id), inherited: global, follows: own.isNull,
                           follow: { Task { await model.updateProject(p.id, ["mcp": [role: NSNull()]]) } }) { v in
                 Task { await model.updateProject(p.id, ["mcp": [role: v.value]]) }
             }

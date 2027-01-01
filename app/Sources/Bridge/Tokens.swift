@@ -52,7 +52,7 @@ enum MCPPick: Equatable {
     }
 }
 
-/// Which of your Claude MCP servers the orchestrator's and the workers' sessions load.
+/// Which of your MCP servers the orchestrator's and the workers' Claude and Codex sessions load.
 struct MCPRolesSection: View {
     let q: String
     @Environment(AppModel.self) var model
@@ -64,21 +64,21 @@ struct MCPRolesSection: View {
     ]
 
     var body: some View {
-        SSection(title: "MCP servers in Bridge sessions", detail: "Their tool names go with every call; Claude sessions apply a change next turn") {
+        SSection(title: "MCP servers in Bridge sessions", detail: "Their tool names go with every call. Claude and Codex sessions, from their next turn; Cursor and Devin load all of theirs") {
             ForEach(Self.roles, id: \.id) { r in
                 if Prefs.hit(q, "mcp servers tools tokens bridge sessions orchestrator workers", r.title, r.detail) { row(r) }
             }
         }
-        .task { if store.list(.claude).isNull { await store.load(.claude) } }
-        .onReload { _ = await store.load(.claude, refresh: $0) }
+        .task { await store.loadPickable() }
+        .onReload { await store.loadPickable(refresh: $0) }
     }
 
-    var servers: [MCPServer] { store.servers(.claude).filter { $0.enabled } }
+    var servers: [MCPServer] { store.pickable() }
 
     func row(_ r: (id: String, title: String, detail: String)) -> some View {
         let pick = MCPPick(model.config["harness"]["mcp"][r.id])
         return SRow(title: r.title, detail: [r.detail, Self.cost(pick, servers)].filter { !$0.isEmpty }.joined(separator: " · ")) {
-            MCPPickButton(role: r.id, pick: pick, servers: servers, checking: store.checking(.claude)) { p in
+            MCPPickButton(role: r.id, pick: pick, servers: servers, checking: store.pickChecking()) { p in
                 Task { await model.saveConfig(["harness": ["mcp": [r.id: p.value]]]) }
             }
         }
@@ -128,12 +128,12 @@ struct MCPPickButton: View {
                 choice("Same as Settings › Servers", inherited?.label ?? "All", follows) { follow() }
                 Hairline()
             }
-            choice("All servers", "Whatever Claude loads for you", !follows && pick == .all) { save(.all) }
+            choice("All servers", "Whatever each agent loads for you", !follows && pick == .all) { save(.all) }
             choice("None", "No MCP tools in these sessions", !follows && pick == .none) { save(.none) }
             Hairline()
             Text("Only these").font(T.ui(11, .semibold)).foregroundStyle(T.text3).padding(.horizontal, 14.z).padding(.top, 10.z).padding(.bottom, 4.z)
             if servers.isEmpty {
-                Text(checking ? "Reading Claude's servers…" : "No MCP servers on for Claude").font(T.ui(12)).foregroundStyle(T.text3).padding(.horizontal, 14.z).padding(.bottom, 10.z)
+                Text(checking ? "Reading the servers…" : "No MCP servers on for Claude or Codex").font(T.ui(12)).foregroundStyle(T.text3).padding(.horizontal, 14.z).padding(.bottom, 10.z)
             }
             ForEach(servers) { s in server(s) }
         }

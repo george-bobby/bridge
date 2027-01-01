@@ -788,3 +788,24 @@ test("the guard goes into Cursor's and Devin's hook files once, beside what's th
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("a role's MCP pick reaches Codex: each server Codex's files name and the pick leaves out, off for the process", () => {
+  assert.deepEqual(agents.command("codex", { workdir: "/w", mcpOff: ["chrome-devtools", "skl"] }).args, ["app-server", "-c", "mcp_servers.chrome-devtools.enabled=false", "-c", "mcp_servers.skl.enabled=false"]);
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-codexmcp-"));
+  const was = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = home;
+  try {
+    fs.writeFileSync(path.join(home, "config.toml"), 'model = "x"\n[mcp_servers.linear]\nurl = "https://l"\n[mcp_servers.chrome-devtools]\ncommand = "npx"\n[mcp_servers."odd.name"]\ncommand = "x"\n');
+    const repo = path.join(home, "repo");
+    fs.mkdirSync(path.join(repo, ".codex"), { recursive: true });
+    fs.writeFileSync(path.join(repo, ".codex", "config.toml"), '[mcp_servers.repo-db]\ncommand = "db"\n');
+    const { codexMcpOff } = require("../server/session");
+    assert.deepEqual(codexMcpOff("all", repo), []);
+    assert.deepEqual(codexMcpOff("none", repo), ["linear", "chrome-devtools", "repo-db"], "a name -c can't say stays on");
+    assert.deepEqual(codexMcpOff(["linear", "claude.ai Gmail"], repo), ["chrome-devtools", "repo-db"]);
+  } finally {
+    if (was === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = was;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});

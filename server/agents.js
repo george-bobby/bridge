@@ -31,13 +31,13 @@ const NAMES = Object.keys(AGENTS);
  *  run long, and a long argv is fragile); Codex and Devin (`rpc`) run a
  *  protocol server on stdio, and the session, its permissions, model and the
  *  prompt go over it (`appServer`, `acp`). `model` and `window` come from `tune`. */
-function command(agent, { workdir, sessionId, permissionMode, model, window = 0, guard = "" }) {
+function command(agent, { workdir, sessionId, permissionMode, model, window = 0, guard = "", mcpOff = [] }) {
   const full = permissionMode === "bypassPermissions";
   const bin = AGENTS[agent].bin();
   // Codex's app server streams each message as it is written; `exec --json`
   // only hands one over whole. Its window is a config value of the process.
-  // Its guard hook is a session flag of the process (trusted over the protocol, `appServer`).
-  if (agent === "codex") return { bin, args: ["app-server", ...(window ? ["-c", `model_context_window=${window}`] : []), ...(guard ? ["-c", codexGuard(guard)] : [])], rpc: true };
+  // Its guard hook is a session flag of the process (trusted over the protocol, `appServer`), and a role's MCP pick turns off each server it leaves out.
+  if (agent === "codex") return { bin, args: ["app-server", ...(window ? ["-c", `model_context_window=${window}`] : []), ...(guard ? ["-c", codexGuard(guard)] : []), ...mcpOff.flatMap((n) => ["-c", `mcp_servers.${n}.enabled=false`])], rpc: true };
   if (agent === "cursor") {
     // --approve-mcps: headless, an unapproved server is silently skipped, so
     // the servers enabled in Settings › Servers would never load. Not when
