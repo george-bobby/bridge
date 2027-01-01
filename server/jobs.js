@@ -77,7 +77,7 @@ const versions = require("./versions");
 const adaptive = require("./adaptive");
 const failover = require("./failover");
 const { events, pending, running, isRunning, reserved, retrying, awaitAgent, reserve, runningIds, activeTurns, sessionPids, activity, turns, awaitingIds, announceStart, waitingIds, pendingPermissions, liveAsks, pendingCount, briefingImport } = require("./live");
-const { ROOT, BRIDGE, WORKTREES, workingMode, startMode, agentMode, resolveWorkdir, permissionArgs, tuneOf, modeLine, roleOf, mcpPolicy, codexMcpOff, sessionSettings, guardCommand, fill, projectOf, systemPrompt, relayLine, relayOf, orchestratorRoster, rosterRows, lead, MCP_OFF, mcpLabel, routingLine, asksLine, mcpWaitMs, sessionEnv, terminalCommand } = require("./session");
+const { BRIDGE, WORKTREES, workingMode, startMode, agentMode, resolveWorkdir, permissionArgs, tuneOf, modeLine, roleOf, mcpPolicy, codexMcpOff, sessionSettings, guardCommand, fill, projectOf, systemPrompt, relayLine, relayOf, orchestratorRoster, rosterRows, lead, MCP_OFF, mcpLabel, routingLine, asksLine, mcpWaitMs, sessionEnv, terminalCommand } = require("./session");
 const { wire, writeLine, addLiveStep, flushLive } = require("./stream");
 
 /* ------------------------------------------------------------------ launch */
@@ -228,10 +228,11 @@ function launch(run, { prompt: ask, kind, config, label, sender }) {
     ...(fork ? ["--resume", fork.from, "--fork-session", "--session-id", run.sessionId, "--resume-session-at", fork.at] : [fresh ? "--session-id" : "--resume", run.sessionId]),
   ];
   if (tuned.effort) args.push("--effort", tuned.effort);
-  // The session needs to reach this folder too — bin/bridge lives here.
-  if (workdir !== ROOT) args.push("--add-dir", ROOT);
-  // The task folder (report.md) lives under data/, which tests move elsewhere.
-  if (!env.dataDir.startsWith(ROOT + path.sep)) args.push("--add-dir", env.dataDir);
+  // bin/bridge and the data folder (report, artifacts, memory), never the whole
+  // checkout: it holds every other chat's worktree.
+  for (const dir of [path.dirname(BRIDGE), env.dataDir]) {
+    if (dir !== workdir && !dir.startsWith(workdir + path.sep)) args.push("--add-dir", dir);
+  }
   // Every harness session gets the guard hook, its role's MCP servers and instructions.
   args.push("--settings", sessionSettings(role, config, projectOf(run), { fast: tuned.fast, compact: tuned.compact, workdir }));
   let sysFile = "";

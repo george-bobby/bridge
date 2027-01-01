@@ -53,6 +53,10 @@ test("New task's start answers before its worktree is made; one that can't be ma
   assert.equal(run.setup, undefined);
   assert.equal(run.opts.workdir, m.worktree);
   assert.ok(run.messages.some((x) => x.phase === "setup" && x.text === "Setting up its worktree"));
+  // Claude reaches bin/bridge and the data folder, never the checkout holding every worktree.
+  const argv = stubLines(t.taskId).find((l) => l.argv).argv;
+  const added = argv.flatMap((a, i) => (argv[i - 1] === "--add-dir" ? [a] : []));
+  assert.deepEqual(added, [path.join(__dirname, "..", "bin"), DATA]);
 
   // A named branch that's taken is refused before any chat is made.
   const taken = await api("POST", "/api/tasks", { repo: REPO, title: "taken", brief: "x", branch: m.branch, wait: false });
