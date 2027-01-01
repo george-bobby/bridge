@@ -73,6 +73,13 @@ const TOOL = {
   fetchToolCall: "WebFetch",
 };
 
+/** A Cursor subagent's kind: `{ explore: {} }`, `{ custom: { name } }`; unspecified is a plain one. */
+const cursorAgentType = (t) => {
+  const [kind, v] = Object.entries(t || {})[0] || [];
+  return !kind || kind === "unspecified" ? "" : (v && v.name) || kind;
+};
+const CURSOR_DONE = { success: "completed", completed: "completed", error: "failed", failure: "failed", failed: "failed", killed: "stopped", aborted: "stopped", cancelled: "stopped", stopped: "stopped" };
+
 /** Cursor's to-dos as TodoWrite's: its `TODO_STATUS_IN_PROGRESS` is `in_progress`. */
 const cursorTodos = (args) => ({ ...args, todos: (Array.isArray(args.todos) ? args.todos : []).map((t) => ({ ...t, status: String((t && t.status) || "").replace(/^TODO_STATUS_/, "").toLowerCase() })) });
 
@@ -234,6 +241,22 @@ function cursor({ model: asked = "" } = {}) {
   let model = "";
   let tools = 0;
   const calls = new Set(); // model calls whose usage came: then the result names no `context`
+  // Background work Cursor keeps going past its call: its shells (id -> { use, pid }) and subagents (agent id -> tool call id).
+  const shells = new Map();
+  const agentsOf = new Map();
+  const halted = new Set(); // shells Bridge stopped: their end says so, not that they failed
+  /** A subagent's conversation, which Cursor hands over whole as it ends, as its own turns (stream.js puts them on its task). */
+  const subSteps = (use, steps) =>
+    (steps || []).flatMap((st, k) => {
+      const say = (content) => ({ type: "assistant", parent_tool_use_id: use, message: { content } });
+      if (st.assistantMessage && st.assistantMessage.text) return [say([{ type: "text", text: st.assistantMessage.text }])];
+      const [key, call] = Object.entries(st.toolCall || {})[0] || [];
+      if (!key) return [];
+      const id = `${use}-${k}`;
+      const r = (call && call.result) || {};
+      const body = (r.success && (r.success.stdout || r.success.content || r.success.output)) || (r.error && (r.error.message || r.error.stderr)) || "";
+      return [say([{ type: "tool_use", id, name: TOOL[key] || key.replace(/ToolCall$/, ""), input: (call && call.args) || {} }]), { type: "user", parent_tool_use_id: use, message: { content: [{ type: "tool_result", tool_use_id: id, content: String(typeof body === "string" ? body : JSON.stringify(body)).slice(0, 4000), is_error: !!r.error }] } }];
+    });
   const result = (extra = {}) => {
     resulted = true;
     return [...p.close(), { type: "result", subtype: "success", result: "", duration_ms: Date.now() - started, usage: {}, total_cost_usd: 0, ...(window ? { modelUsage: { [model || "cursor"]: { contextWindow: window } } } : {}), ...extra }];
@@ -269,10 +292,38 @@ function cursor({ model: asked = "" } = {}) {
       if (ev.subtype === "started") {
         tools++;
         streamed = "";
-        return [...p.close(), toolUse(ev.call_id, name, input)];
+        // A subagent: its task, until its conversation comes back whole.
+        const task = key === "taskToolCall" ? [{ type: "system", subtype: "task_started", task_id: ev.call_id, tool_use_id: ev.call_id, description: args.description || "", subagent_type: cursorAgentType(args.subagentType), prompt: args.prompt || "", stoppable: false }] : [];
+        return [...p.close(), toolUse(ev.call_id, name, input), ...task];
       }
       if (ev.subtype === "completed") {
         const r = call.result || {};
+        if (key === "taskToolCall") {
+          const s = r.success;
+          const steps = subSteps(ev.call_id, s && s.conversationSteps);
+          const said = [...(s ? s.conversationSteps || [] : [])].reverse().find((x) => x.assistantMessage && x.assistantMessage.text);
+          const summary = s ? (said ? said.assistantMessage.text : "") : cursorRefusal(r, "");
+          // A background one carries on: Cursor's own task_notification ends it.
+          if (s && s.isBackground) {
+            agentsOf.set(String(s.agentId || ""), ev.call_id);
+            return [...steps, toolResult(ev.call_id, "Subagent running in the background", false)];
+          }
+          const done = { type: "system", subtype: "task_notification", task_id: ev.call_id, tool_use_id: ev.call_id, status: s ? "completed" : "failed", summary, ...(s && s.durationMs ? { usage: { duration_ms: Number(s.durationMs) } } : {}) };
+          return [...steps, done, toolResult(ev.call_id, summary, !s)];
+        }
+        // A shell sent to the background (asked for, or past its timeout): a background command, its output in Cursor's terminals folder.
+        if (key === "shellToolCall" && r.isBackground && r.success && r.success.shellId != null) {
+          const id = String(r.success.shellId);
+          shells.set(id, { use: ev.call_id, pid: Number(r.success.pid) || 0 });
+          const file = r.terminalsFolder ? path.join(r.terminalsFolder, `${id}.txt`) : "";
+          return [toolResult(ev.call_id, `Command running in background with ID: ${id}`, false), { type: "system", subtype: "task_started", task_id: id, tool_use_id: ev.call_id, description: args.description || args.command || "", is_backgrounded: true, task_type: "local_bash", ...(file ? { output_file: file } : {}) }];
+        }
+        // An await on a shell that ended: how it ended.
+        const over = key === "awaitToolCall" && ((r.success || {}).complete || null);
+        if (over && shells.has(String(over.taskId)) && over.exitCode != null) {
+          const id = String(over.taskId);
+          return [toolResult(ev.call_id, `Background command finished (exit code ${over.exitCode})`, false), { type: "system", subtype: "task_notification", task_id: id, tool_use_id: shells.get(id).use, status: over.exitCode === 0 ? "completed" : "failed", summary: `Background command finished (exit code ${over.exitCode})` }];
+        }
         if (key === "editToolCall") {
           const done = cursorEdited(args, r);
           return [...(done.input ? [toolUse(ev.call_id, name, done.input)] : []), toolResult(ev.call_id, done.result, done.failed)];
@@ -287,6 +338,14 @@ function cursor({ model: asked = "" } = {}) {
         return [...again, toolResult(ev.call_id, typeof body === "string" ? body : JSON.stringify(body), !ok)];
       }
       return [];
+    }
+    // Cursor's own notice that a background shell or subagent ended (its process waits for them).
+    if (ev.type === "system" && ev.subtype === "task_notification") {
+      const id = String(ev.task_id || "");
+      const use = shells.has(id) ? shells.get(id).use : agentsOf.get(id);
+      if (!use) return [];
+      if (halted.has(id)) return [{ type: "system", subtype: "task_notification", task_id: id, tool_use_id: use, status: "stopped", summary: "Background command stopped" }];
+      return [{ type: "system", subtype: "task_notification", task_id: shells.has(id) ? id : use, tool_use_id: use, status: CURSOR_DONE[ev.status] || String(ev.status || "completed"), summary: `${shells.has(id) ? "Background command" : "Subagent"} finished${ev.status && ev.status !== "success" ? ` (${ev.status})` : ""}` }];
     }
     if (ev.type === "usage" && ev.subtype === "model_call") {
       const id = ev.model_call_id || `call-${calls.size}`;
@@ -320,6 +379,18 @@ function cursor({ model: asked = "" } = {}) {
     /** Cursor exits with its error on stderr and nothing on stdout (offline, signed out). */
     end(stderr = "") {
       return resulted ? [] : result({ subtype: "error", result: lastWords(stderr) || "Cursor ended without finishing the turn" });
+    },
+    /** Stop one background shell: the exact pid Cursor said it runs as (its process waits on it, so it is still Cursor's). */
+    stopTask(id) {
+      const s = shells.get(String(id));
+      if (!s || !s.pid) return false;
+      try {
+        process.kill(s.pid, "SIGTERM");
+        halted.add(String(id));
+        return true;
+      } catch {
+        return false;
+      }
     },
   };
 }
@@ -427,6 +498,10 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
   const opened = new Set(); // tool items already shown
   const running = new Map(); // command items in flight: id -> command
   const terminals = new Map(); // background terminals: id -> command
+  const procs = new Map(); // command items -> Codex's process id, what stops a terminal
+  const outputs = new Map(); // command items in flight -> their output so far, for a terminal's task
+  const halted = new Set(); // terminals Bridge stopped: their end says so, not that they failed
+  const subs = new Map(); // subagent threads -> { use: the activity that started it, last: its last words, turn }
   const bgList = () => ({ type: "system", subtype: "background_tasks_changed", tasks: [...terminals].map(([id, c]) => ({ task_id: id, task_type: "local_bash", description: c })) });
 
   const result = (extra = {}) => {
@@ -534,11 +609,29 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
 
   const item = (it, done) => {
     if (it.type === "commandExecution") done ? running.delete(it.id) : running.set(it.id, unwrapShell(it.command));
+    if (it.type === "commandExecution" && it.processId) procs.set(it.id, String(it.processId));
+    if (done) outputs.delete(it.id);
+    // A subagent (multi-agent): a task of its own, its thread's items its steps (`child`).
+    if (it.type === "subAgentActivity") {
+      const sub = subs.get(it.agentThreadId);
+      if (it.kind === "started" && !sub) {
+        const name = String(it.agentPath || "").split("/").filter(Boolean).pop() || "";
+        subs.set(it.agentThreadId, { use: it.id, last: "", turn: "" });
+        return [...p.close(), toolUse(it.id, "Task", { description: name }), { type: "system", subtype: "task_started", task_id: it.agentThreadId, tool_use_id: it.id, description: name }];
+      }
+      if ((it.kind === "completed" || it.kind === "interrupted") && sub && !sub.done) {
+        sub.done = true;
+        const status = it.kind === "completed" ? "completed" : "stopped";
+        return [{ type: "system", subtype: "task_notification", task_id: it.agentThreadId, tool_use_id: sub.use, status, summary: sub.last }, toolResult(sub.use, sub.last || `Subagent ${status}`, false)];
+      }
+      return [];
+    }
     // A background terminal's end, after its turn: Claude's task notification.
     if (done && terminals.has(it.id)) {
       terminals.delete(it.id);
       const [body, failed] = output(it);
-      return [toolResult(it.id, body, failed), { type: "system", subtype: "task_notification", task_id: it.id, tool_use_id: it.id, status: failed ? "failed" : "completed", summary: `Background command finished${it.exitCode != null ? ` (exit code ${it.exitCode})` : ""}` }, bgList()];
+      const stopped = halted.delete(it.id);
+      return [toolResult(it.id, body, failed && !stopped), { type: "system", subtype: "task_notification", task_id: it.id, tool_use_id: it.id, status: stopped ? "stopped" : failed ? "failed" : "completed", summary: stopped ? "Background command stopped" : `Background command finished${it.exitCode != null ? ` (exit code ${it.exitCode})` : ""}` }, bgList()];
     }
     if (it.type === "fileChange") files.set(it.id, (it.changes || []).map((c) => c.path));
     // Asked for (thread/compact/start) or Codex's own near its window's end: Claude's boundary, with how much it held.
@@ -576,7 +669,36 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
     return out;
   };
 
+  /** A subagent thread's notice: its words and tool calls go on its task; its turn never ends this one. */
+  const child = (method, q) => {
+    const sub = subs.get(q.threadId);
+    if (!sub) return [];
+    const say = (type, content) => ({ type, parent_tool_use_id: sub.use, message: { content } });
+    if (method === "turn/started") sub.turn = (q.turn || {}).id || sub.turn;
+    if (method !== "item/started" && method !== "item/completed") return [];
+    const it = q.item || {};
+    const done = method === "item/completed";
+    if (it.type === "agentMessage") {
+      if (!done || !it.text) return [];
+      sub.last = it.text;
+      return [say("assistant", [{ type: "text", text: it.text }])];
+    }
+    const t = tool(it);
+    if (!t) return [];
+    if (!done) return [say("assistant", [{ type: "tool_use", id: it.id, name: t.name, input: t.input }])];
+    const [body, failed] = output(it);
+    return [say("user", [{ type: "tool_result", tool_use_id: it.id, content: String(body || "").slice(0, 4000), is_error: !!failed }])];
+  };
+
   const notified = (method, q) => {
+    if (q.threadId && thread && q.threadId !== thread) return child(method, q);
+    // A command's output: kept for when it turns out to be a background terminal, then its task's live output.
+    if (method === "item/commandExecution/outputDelta") {
+      if (!q.delta) return [];
+      if (terminals.has(q.itemId)) return [{ type: "system", subtype: "task_output", task_id: q.itemId, text: q.delta }];
+      if (running.has(q.itemId)) outputs.set(q.itemId, ((outputs.get(q.itemId) || "") + q.delta).slice(-65536));
+      return [];
+    }
     if (method === "item/agentMessage/delta" || method === "item/reasoning/summaryTextDelta" || method === "item/reasoning/textDelta") {
       if (!q.delta) return [];
       deltas.add(q.itemId);
@@ -618,7 +740,7 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
       // What still runs is a background terminal, listed before the result so the process is kept for it.
       const kept = [...running].filter(([id]) => !terminals.has(id));
       for (const [id, c] of kept) terminals.set(id, c);
-      const bg = kept.length ? [...kept.map(([id, c]) => ({ type: "system", subtype: "task_started", task_id: id, tool_use_id: id, description: c, is_backgrounded: true, task_type: "local_bash" })), bgList()] : [];
+      const bg = kept.length ? [...kept.flatMap(([id, c]) => [{ type: "system", subtype: "task_started", task_id: id, tool_use_id: id, description: c, is_backgrounded: true, task_type: "local_bash" }, ...(outputs.get(id) ? [{ type: "system", subtype: "task_output", task_id: id, text: outputs.get(id) }] : [])]), bgList()] : [];
       // Bridge stopped it: the stop says how it ended. Its interrupt: an aborted turn.
       if (turn.status === "interrupted") return stopping ? [...bg, ...result({ subtype: "error_during_execution", result: last })] : p.close();
       // A plan proposed: its build waits for the answer (answer), and so does the reply's end.
@@ -650,7 +772,11 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
       }
       if (!live) return [];
       // After its result, only a background terminal's end still counts.
-      if (resulted) return m.method === "item/completed" && terminals.has(((m.params || {}).item || {}).id) ? item(m.params.item, true) : [];
+      if (resulted) {
+        const q = m.params || {};
+        if (m.method === "item/commandExecution/outputDelta" && terminals.has(q.itemId)) return notified(m.method, q);
+        return m.method === "item/completed" && terminals.has((q.item || {}).id) ? item(q.item, true) : [];
+      }
       return notified(m.method, m.params || {});
     },
     prompt(t) {
@@ -685,6 +811,18 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
         return [];
       }
       return steer(t);
+    },
+    /** Stop one background terminal (by Codex's process id) or one subagent (its thread's turn). */
+    stopTask(id) {
+      const sub = subs.get(id);
+      if (sub && sub.turn && !sub.done) {
+        rpc.request("turn/interrupt", { threadId: id, turnId: sub.turn }, () => []);
+        return true;
+      }
+      if (!terminals.has(id) || !procs.get(id)) return false;
+      halted.add(id);
+      rpc.request("thread/backgroundTerminals/terminate", { threadId: thread, processId: procs.get(id) }, () => []);
+      return true;
     },
     interrupt() {
       // A plan waiting for its answer has no turn running: the stop ends it.
@@ -848,6 +986,7 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
   let before = ""; // the last stretch of text before that, if the turn ends on a tool
   const tools = new Map(); // tool call id -> { u, name, input }
   const subagents = new Map(); // subagent id -> the run_subagent call that started it
+  const shells = new Map(); // exec calls sent to the background -> their shell id
   let asks = 0;
   const waiting = new Map(); // our ask id -> { rpc, options, plan }
   const refused = new Map(); // a plan sent back: its tool call id -> why
@@ -978,7 +1117,8 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
           const [use] = tasks.find(([, t]) => t.input.prompt === start.task) || tasks[0] || [];
           if (!use) return [];
           subagents.set(start.agentId, use);
-          return [{ type: "system", subtype: "task_started", task_id: start.agentId, tool_use_id: use, description: start.title || "", subagent_type: start.profile || "", prompt: start.task || "" }];
+          // ACP offers no way to stop one subagent (kill_shell and its like are Devin's own tools).
+          return [{ type: "system", subtype: "task_started", task_id: start.agentId, tool_use_id: use, description: start.title || "", subagent_type: start.profile || "", prompt: start.task || "", ...(start.isBackground ? { is_backgrounded: true } : {}), stoppable: false }];
         }
         const done = meta["cognition.ai/subagent_completed"];
         if (done) {
@@ -986,8 +1126,25 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
           return use ? [{ type: "system", subtype: "task_notification", task_id: done.agentId, tool_use_id: use, status: done.success === false ? "failed" : "completed", summary: done.summary || "" }] : [];
         }
         const tool = tools.get(u.toolCallId);
+        // A backgrounded exec's shell exits: its task ends (its call already answered).
+        const bg = shells.get(u.toolCallId);
+        if (bg && (u.status === "completed" || u.status === "failed")) {
+          shells.delete(u.toolCallId);
+          tools.delete(u.toolCallId);
+          const x = meta.terminal_exit || {};
+          const code = x.exit_code;
+          const failed = u.status === "failed" || (code != null && code !== 0);
+          return [{ type: "system", subtype: "task_notification", task_id: bg, tool_use_id: u.toolCallId, status: failed ? "failed" : "completed", summary: `Background command finished${code != null ? ` (exit code ${code})` : x.signal ? ` (${x.signal})` : ""}` }];
+        }
         if (!tool) return [];
         const out = [];
+        // Sent to the background: answered now, and a background command until its shell exits.
+        // Its shell lives in Devin's process, so it ends with the turn; ACP can't stop it alone.
+        const shell = meta["cognition.ai/background"] && meta["cognition.ai/backgroundShellId"];
+        if (shell && !bg) {
+          shells.set(u.toolCallId, String(shell));
+          return [toolResult(u.toolCallId, `Command running in background with ID: ${shell}`, false), { type: "system", subtype: "task_started", task_id: String(shell), tool_use_id: u.toolCallId, description: meta["cognition.ai/backgroundCommand"] || tool.input.command || "", is_backgrounded: true, task_type: "local_bash", stoppable: false }];
+        }
         if (u.content && u.content.length) tool.u = { ...tool.u, content: u.content };
         if (u.rawInput && Object.keys(u.rawInput).length) {
           Object.assign(tool, devinTool({ ...tool.u, rawInput: u.rawInput }));
@@ -999,6 +1156,12 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
           const back = tool.name === "ExitPlanMode" && meta["cognition.ai/rejected"];
           out.push(toolResult(u.toolCallId, back ? refused.get(u.toolCallId) || "Plan not approved" : devinOutput(tool.u.content), u.status === "failed" && !back));
           refused.delete(u.toolCallId);
+          // Devin's kill_shell ended one.
+          const killed = tool.name === "KillShell" && u.status === "completed" && [...shells].find(([, sh]) => sh === String(tool.input.shell_id || ""));
+          if (killed) {
+            shells.delete(killed[0]);
+            out.push({ type: "system", subtype: "task_notification", task_id: killed[1], tool_use_id: killed[0], status: "stopped", summary: "Background command stopped" });
+          }
         }
         return out;
       }

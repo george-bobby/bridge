@@ -962,12 +962,15 @@ async function handle(req, res) {
     if (!task) return sendJson(res, 404, { ok: false, error: "no such task" });
     if (req.method === "POST" && taskMatch[3] === "stop") {
       if (task.status !== "running") return sendJson(res, 409, { ok: false, error: "that task isn't running" });
+      if (task.stoppable === false) return sendJson(res, 409, { ok: false, error: "its agent can't stop one task on its own" });
       const sent = jobs.stopTask(id, task.id);
-      return sendJson(res, sent ? 200 : 409, sent ? { ok: true } : { ok: false, error: "the session has ended" });
+      return sendJson(res, sent ? 200 : 409, sent ? { ok: true } : { ok: false, error: "the session has ended or can't stop it" });
     }
     if (req.method === "GET" && taskMatch[3] === "output") {
-      // Only the file Claude named for this task: `<task id>.output`.
-      const file = task.outputFile && path.basename(task.outputFile) === `${task.id}.output` ? task.outputFile : "";
+      // Only the file named for this task: Claude's or Bridge's own `<task id>.output`, or a
+      // Cursor shell's `terminals/<task id>.txt`.
+      const name = task.outputFile ? path.basename(task.outputFile) : "";
+      const file = name === `${task.id}.output` || (name === `${task.id}.txt` && path.basename(path.dirname(task.outputFile)) === "terminals") ? task.outputFile : "";
       if (file) {
         if (outputFiles.size >= 1000) outputFiles.clear();
         outputFiles.set(key, { id: task.id, outputFile: file });

@@ -170,6 +170,20 @@ test("a Codex background terminal keeps its app server: a message goes into it a
   assert.doesNotMatch(prompts[1], /BYPASS/, "the session already heard it's on Bypass");
 });
 
+test("a Codex background terminal's output is its task's to tail, and Stop ends just that terminal through Codex", async () => {
+  const t = await spawnTask("codex terminal stop", "stub:bgterm=30", { opts: { agent: "codex" } });
+  const task = async () => ((await messagesOf(t.taskId)).find((x) => x.role === "assistant").tasks || []).find((x) => x.id === "ex1");
+  await waitFor(async () => {
+    const o = await api("GET", `/api/runs/${t.taskId}/tasks/ex1/output`);
+    return o.text === "bg-started\nbg-later\n";
+  }, 10000, "what it said before and after its turn ended");
+  assert.equal((await task()).status, "running");
+  assert.ok((await api("POST", `/api/runs/${t.taskId}/tasks/ex1/stop`)).ok);
+  await waitFor(async () => (await task()).status === "stopped", 10000, "ended by Codex's terminate, as stopped");
+  assert.equal(stubLines(t.taskId).filter((l) => l.rpc === "thread/backgroundTerminals/terminate").length, 1);
+  await waitFor(idle(t.taskId), 15000, "the app server gone once its terminal was");
+});
+
 test("a chat tuned otherwise while its process waits on a terminal queues for a new process", async () => {
   await api("GET", "/api/agents"); // the catalog its windows come from, as the app's picker loads it
   const t = await spawnTask("codex retuned", "stub:bgterm=3", { opts: { agent: "codex", agentModel: "gpt-6-luna" } });
