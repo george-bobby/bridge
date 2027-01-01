@@ -523,9 +523,12 @@ final class AppModel {
     /// GET /api/share/targets per chat: where its artifacts can be shared, and their links.
     var shareTargets: [String: JSON] = [:]
 
-    /// A browser tab on `url`; one the chat already opened there comes to the front instead.
+    /// A browser tab on `url`; one of the chat's already on it (where it is now) comes to the front instead.
     func openBrowser(_ runId: String, url: String) {
-        if !url.isEmpty, let open = browserTabs[runId]?.first(where: { $0.url == url }) { return showTab("web-\(open.id)", of: runId) }
+        if let want = WebPage.normalize(url)?.absoluteString,
+           let open = browserTabs[runId]?.first(where: { t in (web.existing(t.id).map { $0.url } ?? WebPage.normalize(t.url)?.absoluteString) == want }) {
+            return showTab("web-\(open.id)", of: runId)
+        }
         let tab = BrowserTab(url: url)
         withAnimation(M.snappy) {
             browserTabs[runId, default: []].append(tab)
