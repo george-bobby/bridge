@@ -114,17 +114,17 @@ test("an older downloaded app is offered the release's DMG and the clone's fast-
   assert.strictEqual(p.head, git(clone, "rev-parse", "v1.10.0"));
 });
 
-test("the same version is up to date once the clone sits at the tag", { skip }, () => {
+test("the same version is up to date once the clone sits at main", { skip }, () => {
   git(clone, "merge", "-q", "--ff-only", "v1.10.0");
   installed("1.10.0");
   const p = plan();
   assert.strictEqual(p.newer, false);
   assert.strictEqual(p.install, "");
   assert.strictEqual(p.merge, false);
-  assert.match(p.reason, /already at v1\.10\.0/);
+  assert.match(p.reason, /already up to date with main/);
 });
 
-test("an app newer than the release isn't downgraded, and a clone past the tag isn't pulled", { skip }, () => {
+test("an app newer than the release isn't downgraded, and a clone past main isn't pulled", { skip }, () => {
   commit("three");
   installed("1.11.0");
   const p = plan();
@@ -240,7 +240,10 @@ test("only a change to what the server runs restarts it: an app or scripts relea
   const serve = (rev) => fs.writeFileSync(headFile, git(clone, "rev-parse", rev));
   serve("v1.10.0");
   const port = await freePort();
-  const fake = spawn(process.execPath, ["-e", `require("http").createServer((q, s) => s.end(JSON.stringify({ meta: { head: require("fs").readFileSync(${JSON.stringify(headFile)}, "utf8") }, restart: { stale: [] } }))).listen(${port}, "127.0.0.1")`], { stdio: "ignore" });
+  // And what changed on disk since it started (restart.stale): a file of names, one per line.
+  const staleFile = path.join(tmp, "served-stale");
+  fs.writeFileSync(staleFile, "");
+  const fake = spawn(process.execPath, ["-e", `const fs = require("fs"); require("http").createServer((q, s) => s.end(JSON.stringify({ meta: { head: fs.readFileSync(${JSON.stringify(headFile)}, "utf8") }, restart: { stale: fs.readFileSync(${JSON.stringify(staleFile)}, "utf8").split("\\n").filter(Boolean) } }))).listen(${port}, "127.0.0.1")`], { stdio: "ignore" });
   t.after(() => fake.kill());
   await up(`http://127.0.0.1:${port}/api/state`);
   const cut = (tag, files) => {
@@ -268,6 +271,26 @@ test("only a change to what the server runs restarts it: an app or scripts relea
   git(clone, "reset", "-q", "--hard", "v1.10.0");
   p = planAt();
   assert.strictEqual(p.restart, true, "the server's own code does");
+
+  // A merge that changes only the server makes no release: the check still takes it, and restarts for it.
+  git(clone, "reset", "-q", "--hard", "v1.12.0");
+  serve("v1.12.0");
+  fs.writeFileSync(path.join(clone, "server", "jobs.js"), "merged\n");
+  git(clone, "add", "server/jobs.js");
+  git(clone, "commit", "-qm", "server only");
+  git(clone, "push", "-q", "origin", "main");
+  git(clone, "reset", "-q", "--hard", "v1.12.0");
+  installed("1.12.0");
+  p = planAt();
+  assert.deepStrictEqual([p.latest, p.merge, p.behind, p.newer, p.restart], ["1.12.0", true, 1, true, true]);
+  assert.strictEqual(p.head, git(clone, "rev-parse", "origin/main"));
+
+  // Up to date with main, but .env changed since the server started: the check restarts it.
+  git(clone, "merge", "-q", "--ff-only", "origin/main");
+  serve("HEAD");
+  assert.strictEqual(planAt().restart, false);
+  fs.writeFileSync(staleFile, ".env\n");
+  assert.strictEqual(planAt().restart, true, "what changed on disk since it started");
 });
 
 test("the check reads as gh's active account and says plainly whether it can see the repo", { skip }, async (t) => {

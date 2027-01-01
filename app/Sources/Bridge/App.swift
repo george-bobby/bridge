@@ -48,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         var list: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("artifacts", .artifacts), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("aws", .aws), ("inbox", .inbox)]
         // Inbox tabs: `inbox` (the first), `inbox-<tab>` for each after it.
         list += InboxTab.allCases.dropFirst().map { ("inbox-\($0.rawValue)", .inbox) }
-        list += [("memory", .memory), ("memory-project", .memory), ("schedules", .schedules), ("schedule-edit", .schedules), ("schedule-new", .schedules), ("project-settings", .home), ("project-settings-agents", .home), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("agents-updating", .settings), ("agents-restarting", .settings), ("agent-config", .settings), ("agent-config-error", .settings), ("agent-config-changed", .settings), ("settings-rules", .settings), ("settings-servers", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("settings-savers", .settings), ("servers-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-connect", .settings), ("connect-qr", .settings), ("settings-shortcuts", .settings), ("settings-docs", .settings), ("settings-changelog", .settings), ("restart", .settings), ("restart-owed", .settings)]
+        list += [("memory", .memory), ("memory-project", .memory), ("schedules", .schedules), ("schedule-edit", .schedules), ("schedule-new", .schedules), ("project-settings", .home), ("project-settings-agents", .home), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("agents-updating", .settings), ("agents-restarting", .settings), ("agent-config", .settings), ("agent-config-error", .settings), ("agent-config-changed", .settings), ("settings-rules", .settings), ("settings-servers", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("settings-savers", .settings), ("servers-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-connect", .settings), ("connect-qr", .settings), ("settings-shortcuts", .settings), ("settings-docs", .settings), ("settings-changelog", .settings), ("restart", .settings)]
         let routes = list
         let browser = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_URL"]
         Task { @MainActor in
@@ -195,13 +195,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     if let t = pick { model.openTaskTab(id, t.id) }
                 }
                 if name == "slack", let m = model.mentions.first { model.openThread(m.permalink) }
-                // A restart waiting on two chats mid-turn (the sidebar's card); .env changed since the server started (Settings' banner).
+                // A restart waiting on two chats mid-turn (the sidebar's card).
                 if name == "restart" {
                     let now = Date().timeIntervalSince1970 * 1000
                     let busy = model.boardSessions.filter { !$0.isOrchestrator }.prefix(2).map { ["runId": $0.id, "title": model.sessionTitle($0.id), "awaiting": false] as [String: Any] }
                     model.restart = JSON(any: ["plan": ["since": now, "deadline": now + 600_000, "ready": false, "forced": false, "scripted": false, "waiting": busy, "held": 1] as [String: Any], "stale": [".env"]] as [String: Any])
-                } else if name == "restart-owed" {
-                    model.restart = JSON(any: ["stale": [".env", "server/"]])
                 } else { model.restart = restart }
                 // The sources on a CLI's login signed out, or a Vercel team needing SSO and an AWS profile signed out (Logins.swift).
                 model.snapshotLogins(name, feeds)

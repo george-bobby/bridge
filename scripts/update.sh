@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 #
-# Bring this Bridge up to its latest GitHub release and reopen it: the clone
-# fast-forwards to the release's tag, the app becomes that release (the DMG's
-# app on a downloaded install, a rebuild from the clone on a source build),
-# the server restarts only when what it runs changed, and only once no turn
-# is running (scripts/idle.js).
+# Bring this Bridge up to date and reopen it: the clone fast-forwards to
+# origin's main (past the latest release: a merge that changes only the
+# server makes none), the app becomes the latest release (the DMG's app on a
+# downloaded install, a rebuild from the clone on a source build), and the
+# server restarts when what it runs changed (in those commits, or on disk
+# since it started), only once no turn is running (scripts/idle.js).
 #
 #   ./scripts/update.sh           the whole run, in the foreground
 #   ./scripts/update.sh plan      print the same decisions as JSON; nothing moves
@@ -205,7 +206,7 @@ release() {
   [[ -n "$LATEST" ]] || ERROR="no release found at $url"
 }
 
-# Decide git and the server state against the release's tag. Fetch failures
+# Decide git and the server state against origin's main. Fetch failures
 # land in REASON, not a crash: the app can still update without a pull.
 collect() {
   release
@@ -226,14 +227,14 @@ collect() {
           REASON+=", though gh's $LOGIN can read $SLUG: origin uses ssh, so this Mac's ssh key must be on a GitHub account that can read it (ssh -T git@github.com says which)"
         fi
       fi
-    elif [[ -z "$LATEST" ]] || ! TARGET="$(gitrepo rev-parse -q --verify "refs/tags/v$LATEST^{commit}")"; then
+    elif ! TARGET="$(gitrepo rev-parse -q --verify "refs/remotes/origin/main^{commit}")"; then
       TARGET=""
-      REASON="no tag v$LATEST in the clone"
+      REASON="origin has no main branch"
     else
       BRANCH="$(gitrepo symbolic-ref --short -q HEAD)"
       BEHIND="$(gitrepo rev-list --count "HEAD..$TARGET" 2>/dev/null || echo 0)"
       AHEAD="$(gitrepo rev-list --count "origin/main..HEAD" 2>/dev/null || echo 0)"
-      if (( BEHIND == 0 )); then REASON="already at v$LATEST or past it"
+      if (( BEHIND == 0 )); then REASON="already up to date with main"
       elif [[ "$BRANCH" != main ]]; then REASON="on branch ${BRANCH:-detached HEAD}, not main"
       elif [[ -n "$(gitrepo status --porcelain --untracked-files=no)" ]]; then REASON="uncommitted changes in the checkout"
       elif (( AHEAD > 0 )); then REASON="$AHEAD unpushed commit(s) on main"
@@ -287,11 +288,13 @@ want_build() {
   [[ -n "$ours" && "$ours" != "$(plist CFBundleShortVersionString)" ]]
 }
 
-# Restart when the server is down, or what it serves differs from the head
-# we'll be on in a file it runs. Commits that only touched the app don't earn
-# a restart; a server whose commit is unknown always gets one.
+# Restart when the server is down, runs files that changed on disk since it
+# started (server/, .env), or what it serves differs from the head we'll be
+# on in a file it runs. Commits that only touched the app don't earn a
+# restart; a server whose commit is unknown always gets one.
 want_restart() {
   (( SERVER_UP )) || return 0
+  [[ -n "$SERVER_STALE" ]] && return 0
   [[ -n "$SERVER_HEAD" && -n "$NEW_HEAD" ]] || return 0
   [[ "$SERVER_HEAD" == "$NEW_HEAD" ]] && return 1
   local files
@@ -300,8 +303,8 @@ want_restart() {
 }
 
 # INSTALL: "dmg", "build" or "". NEWER: there's something to update: the
-# clone is behind the release, or the app is (a downloaded one by version, a
-# source build by its stamp).
+# clone is behind main, or the app is (a downloaded one by version, a source
+# build by its stamp).
 decide() {
   INSTALL=""
   if is_dmg_app; then
@@ -342,7 +345,7 @@ say "latest release v$LATEST; this app is v${CURRENT:-?}"
 
 if (( MERGE )); then
   step updating
-  say "fast-forwarding $ROOT $BEHIND commit(s) to v$LATEST"
+  say "fast-forwarding $ROOT $BEHIND commit(s) to main"
   gitrepo merge --ff-only "$TARGET" || die "the pull failed; the checkout is untouched"
   NEW_HEAD="$(gitrepo rev-parse HEAD 2>/dev/null)"
 else
@@ -413,8 +416,6 @@ if (( RESTART )); then
   done
   curl -sf --max-time 2 -o /dev/null "http://127.0.0.1:$PORT/api/state" || die "the server isn't answering on :$PORT"
   say "the server is back on :$PORT"
-elif [[ -n "$SERVER_STALE" ]]; then
-  say "the server keeps running; ${SERVER_STALE// /, } changed since it started: npm restart applies that"
 else
   say "the server keeps running"
 fi

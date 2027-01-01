@@ -228,7 +228,7 @@ struct AgentRestartBanner: View {
             AgentMark(agent: a, size: 20)
             VStack(alignment: .leading, spacing: 2.z) {
                 Text("\(a.label) needs a restart for its changed \(UpgradeLine.changed(r) ?? "setup")").font(T.ui(13, .medium)).foregroundStyle(T.text)
-                Text("\(UpgradeLine.before(r).prefix(1).uppercased())\(UpgradeLine.before(r).dropFirst()). Turns resume in place. Other agents keep running.").font(T.ui(11)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true)
+                Text("\(UpgradeLine.before(r).prefix(1).uppercased())\(UpgradeLine.before(r).dropFirst()). Restarting it picks them up where they left off; other agents keep running.").font(T.ui(11)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
             Button("Restart \(a.label)") { Task { await store.restart(a) } }.buttonStyle(LButton(.primary))

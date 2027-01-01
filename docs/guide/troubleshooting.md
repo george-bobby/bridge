@@ -27,7 +27,7 @@ Its agent failed the turn, and the reply under it says why in the agent's words.
 
 ## A key or setting didn't take effect
 
-Changes to `.env` (keys and overrides) apply when the server restarts: use **Save & restart** in Settings, or run `npm restart` in Bridge's folder. Either waits until no chat is mid-turn; see [Restarting the server](start.md).
+Changes to `.env` (keys and overrides) apply when the server restarts: use **Save & restart** in Settings, Check for updates, or `npm restart` in Bridge's folder. Each waits until no chat is mid-turn; see [Restarting the server](start.md).
 
 ## GitHub shows nothing
 
@@ -50,7 +50,7 @@ The Details panel reads a chat's PR as its project's GitHub account (Project set
 
 ## A worker stopped
 
-A restart waits for running turns, but one you force, one that waited ten minutes, a crash or a reboot can still stop a chat mid-turn. Its turn ends as stopped, keeps everything it streamed, and the chat says "Stopped by a server restart": the session didn't crash. A worker that was busy asks to be resumed in your Inbox: Resume carries on the same session, starting with a check of its git state. With relay on, Bridge resumes it for you and the chat says "Resumed automatically after a restart". Sending any stopped chat a message resumes it too.
+A restart waits for running turns, but one you force or one that waited ten minutes still stops a chat mid-turn. Its turn ends as stopped, keeps everything it streamed, and the chat says "Stopped by a server restart": the session didn't crash. Once the server is back, the chat says "Resumed automatically after a restart" and carries on in the same session, with anything you had queued. A crash or a reboot stops chats the same way, but nothing resumes them by itself: a worker that was busy asks to be resumed in your Inbox (Resume carries on the same session, starting with a check of its git state), or with relay on Bridge resumes it for you. Sending any stopped chat a message resumes it too.
 
 ## Archive won't delete a worktree
 
@@ -88,7 +88,7 @@ Bridge watches for what slows workers down besides thinking, and fixes what is s
 - **Tool setup keeps failing**: when the same setup error (a missing command, a pnpm or corepack failure, a missing Python module, Xcode's tools) hits two chats in a project within three days, Bridge tells the orchestrator once, or adds a to-do for you without relay.
 - **CI never got a runner**: when every failed check on a worker's PR is a GitHub Actions job that never ran a step, Bridge re-runs those jobs (twice per commit at most) instead of waking the worker for a failure it can't fix.
 
-A server restart that cuts a turn off resumes it with relay on (see A worker stopped above), and the processes that turn left behind are cleaned up after the restart.
+A server restart that cuts a turn off resumes it (see A worker stopped above), and the processes that turn left behind are cleaned up after the restart.
 
 ## Reporting a bug
 

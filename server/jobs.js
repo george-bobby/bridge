@@ -804,7 +804,7 @@ function pause(agent, on, config) {
 function saveHeld() {
   if (!holding && !paused.size) return;
   const queues = Object.fromEntries([...pending].filter(([, q]) => q.length));
-  writeJson(HELD, { at: Date.now(), queues, starts: [...heldStarts].map(([runId, note]) => ({ runId, note })) });
+  writeJson(HELD, { at: Date.now(), restart: holding, queues, starts: [...heldStarts].map(([runId, note]) => ({ runId, note })) });
 }
 
 function hold(on, config) {
@@ -828,13 +828,44 @@ function release(starts, chats, config) {
   for (const runId of chats) drain(runId, config);
 }
 
-/** At boot: what the last server held for its restart, started now. */
-function resumeHeld(config = store.readConfig()) {
+/** What a chat the restart cut off is told first: it picks up, re-asks what it asked and starts again what it left running. */
+function resumeNote({ asked, background }) {
+  const lines = ["[harness] Bridge's server restarted (it's done: don't restart it again) and stopped your last turn partway; the session didn't crash. Pick up where you left off: check where your work stands (git status) first."];
+  if (asked) lines.push(`Your question "${asked}" was cancelled with it: ask it again if you still need the answer.`);
+  if (background.length) lines.push(`Background work it stopped: ${background.join("; ")}. Start again what you still need.`);
+  return lines.join(" ");
+}
+
+/**
+ * At boot: what the last server held for its restart, started now. After a
+ * restart Bridge made (`restart` in held.json: not an agent's update or a
+ * crash), every chat it cut off (`cut`, store.settleInterrupted) picks up
+ * too, in its own session: its note first in its queue, then the steers its
+ * turn never read, then what was held, all as one turn; a worker cut off
+ * before it had a session starts again.
+ */
+function resumeHeld(cut = [], config = store.readConfig()) {
   const h = readJson(HELD, null);
   fs.rmSync(HELD, { force: true });
   if (!h) return;
+  const queues = { ...(h.queues || {}) };
+  const starts = Array.isArray(h.starts) ? h.starts.filter((s) => s && store.safeId(s.runId)) : [];
+  for (const c of h.restart ? cut : []) {
+    const run = store.loadRun(c.runId);
+    if (!run || run.archivedAt || starts.some((s) => s.runId === c.runId)) continue;
+    const at = Date.now();
+    if (!store.hasSession(run)) {
+      if (tasks.exists(c.runId)) starts.push({ runId: c.runId, note: "Started again: Bridge's server restarted during its first turn." });
+      continue;
+    }
+    const mine = c.steers.filter(Boolean).map((text) => ({ id: crypto.randomUUID().slice(0, 8), text, label: "follow-up", role: "user", at }));
+    queues[c.runId] = [{ id: crypto.randomUUID().slice(0, 8), text: resumeNote(c), label: "restart", role: "harness", at }, ...mine, ...(Array.isArray(queues[c.runId]) ? queues[c.runId] : [])];
+    const msg = store.appendMessage(run, { role: "event", phase: "restart", text: "Resumed automatically after a restart" });
+    store.saveRun(run);
+    bus.broadcast("message", { runId: c.runId, message: msg });
+  }
   const chats = [];
-  for (const [runId, q] of Object.entries(h.queues || {})) {
+  for (const [runId, q] of Object.entries(queues)) {
     if (!store.safeId(runId) || !Array.isArray(q) || !q.length) continue;
     pending.set(runId, q);
     queueChanged(runId);
@@ -842,7 +873,7 @@ function resumeHeld(config = store.readConfig()) {
     // A chat still retrying a failed turn keeps its queue behind the retry, which harness.recover arms.
     if ((tasks.readMeta(runId) || {}).status === "retrying") retrying.add(runId);
   }
-  release(Array.isArray(h.starts) ? h.starts.filter((s) => s && store.safeId(s.runId)) : [], chats, config);
+  release(starts, chats, config);
 }
 
 /**

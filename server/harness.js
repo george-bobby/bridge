@@ -1727,8 +1727,8 @@ const RESTARTED = "stopped by a server restart (the session didn't crash)";
  */
 function recover() {
   ensureOrchestrator();
-  // No orchestrator turn survived the restart: what relay held is yours.
-  release();
+  // What relay held for an orchestrator no turn of which runs after the restart is yours; one the restart resumed (jobs.resumeHeld) settles its own at its turn's end.
+  for (const orch of new Set(tasks.decisions().filter((d) => d.heldBy).map((d) => d.heldBy))) if (!jobs.isRunning(orch)) release(orch);
   for (const m of tasks.list()) {
     if (m.status === "cleaned" || m.archived) continue;
     const r = tasks.readReport(m.id);

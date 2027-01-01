@@ -267,7 +267,7 @@ extension AppModel {
         restart = s["restart"]
         // The demo keeps its chat layouts apart from yours (Layouts.swift),
         // and only this first state says which server this is.
-        if !layoutsAdopted { layoutsAdopted = true; adoptDemoLayouts() }
+        if !layoutsAdopted { layoutsAdopted = true; adoptDemoLayouts(); sayUpdated() }
     }
 
     func handle(_ name: String, _ d: JSON) {

@@ -571,12 +571,16 @@ function saveRun(run) {
  * (history.tidy); a file left in its artifacts folder without a card gets one
  * (artifacts.adopt: a turn the restart cut never ended to find it). Written
  * without saveRun's updatedAt bump, so a restart marks nothing unread.
+ * Returns what the restart cut off, for jobs.resumeHeld to pick up: each chat
+ * whose turn or background work it stopped, with the question it cancelled,
+ * the background work it stopped and the steers never read.
  */
 function settleInterrupted() {
   ensureRunsDir();
   // The first boot with seen times takes each chat's from the run file's own
   // `seenAt` (0 for one never opened), so what was unread stays unread.
   const seed = fs.existsSync(SEEN_FILE) ? null : {};
+  const cut = [];
   for (const f of fs.readdirSync(RUNS_DIR)) {
     if (!f.endsWith(".json") || f.includes(".tmp-")) continue;
     const run = readJson(path.join(RUNS_DIR, f), null);
@@ -586,6 +590,7 @@ function settleInterrupted() {
     const later = run.pendingAsk && run.pendingAsk.later ? run.pendingAsk : null;
     let dirty = !!run.pendingAsk && !later;
     let stopped = false;
+    const lost = { runId: run.runId, asked: run.pendingAsk && !later ? String(run.pendingAsk.summary || "") : "", background: [], steers: [] };
     if (!later) delete run.pendingAsk;
     if (run.imported && Array.isArray(run.messages) && require("./history").tidy(run.messages)) dirty = true;
     if (run.action === "running") {
@@ -610,6 +615,7 @@ function settleInterrupted() {
       for (const t of Array.isArray(m.tasks) ? m.tasks : []) {
         if (t.status !== "running") continue;
         Object.assign(t, { status: "stopped", cut: true, endedAt: Date.now() });
+        lost.background.push(String(t.description || t.command || t.summary || t.type || "a background task").replace(/\s+/g, " ").slice(0, 200));
         dirty = true;
       }
       for (const st of Array.isArray(m.steps) ? m.steps : []) {
@@ -619,10 +625,15 @@ function settleInterrupted() {
         }
         if (!cut) continue;
         delete st.streaming;
-        if (st.kind === "steer" && st.state === "sent") st.state = "unread";
+        if (st.kind === "steer" && st.state === "sent") {
+          st.state = "unread";
+          lost.steers.push(String(st.text || ""));
+        }
       }
     }
     if (stopped) appendMessage(run, { role: "event", phase: "restart", text: "Stopped by a server restart (the session didn't crash)" });
+    else if (lost.background.length) appendMessage(run, { role: "event", phase: "restart", text: "Its background work was stopped by a server restart" });
+    if ((stopped || lost.background.length) && run.setup !== "failed") cut.push(lost);
     if (require("./artifacts").adopt(run)) dirty = true;
     if (dirty) writeRun(run);
   }
@@ -630,6 +641,7 @@ function settleInterrupted() {
     seenTimes = seed;
     writeJson(SEEN_FILE, seed, { compact: true });
   }
+  return cut;
 }
 
 /**
