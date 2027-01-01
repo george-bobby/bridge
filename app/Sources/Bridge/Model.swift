@@ -27,7 +27,6 @@ final class RunBox {
     var failed = ""
     /// Bumped with every change: what the derived values below were read at.
     @ObservationIgnored private var version = 0
-    @ObservationIgnored private var planAt: (Int, Plan)?
     @ObservationIgnored private var tasksAt: (Int, [AgentTask])?
     @ObservationIgnored private var promptsAt: (Int, [PromptRef])?
 
@@ -40,16 +39,6 @@ final class RunBox {
         if let from { self.from = from }
         if let index { self.index = index }
         version &+= 1
-    }
-
-    /// The agent's task list (Plan.swift): the to-do calls before the loaded
-    /// messages, then theirs; read once per change rather than per render.
-    var plan: Plan {
-        let (r, lo, ix) = (run, from, index)
-        if let (v, p) = planAt, v == version { return p }
-        let p = Plan.replay(ix.plan.filter { $0.0 < lo }.map(\.1) + Plan.calls(r["messages"].array))
-        planAt = (version, p)
-        return p
     }
 
     /// Every subagent and background command, oldest first (Tasks.swift).
@@ -82,19 +71,16 @@ struct PromptRef: Equatable {
     let text: String
 }
 
-/// The whole chat as `GET /api/runs/:id?rows=` indexes it: its prompts, the
-/// to-do calls a replay of the task list needs, and its tasks, each with
-/// the index of its message.
+/// The whole chat as `GET /api/runs/:id?rows=` indexes it: its prompts and
+/// its tasks, each with the index of its message.
 struct RunIndex {
     static let promptText = 200
     var prompts: [PromptRef] = []
-    var plan: [(Int, String)] = []
     var tasks: [(Int, JSON)] = []
 
     init() {}
     init(_ r: JSON) {
         prompts = r["prompts"].array.map { PromptRef(index: $0["i"].int, id: $0["id"].string, ts: $0["ts"].double, text: $0["text"].string) }
-        plan = r["plan"].array.map { ($0["i"].int, $0["raw"].string) }
         tasks = r["tasks"].array.map { ($0["i"].int, $0["task"]) }
     }
 }

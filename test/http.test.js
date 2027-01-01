@@ -175,14 +175,10 @@ test("a long chat comes a page at a time: its end with the whole chat's prompts,
   const dir = path.join(tmp, "data", "runs");
   fs.mkdirSync(dir, { recursive: true });
   const now = Math.floor(Date.now() / 1000);
-  const todo = (todos, merge) => ({ kind: "tool", name: "TodoWrite", raw: JSON.stringify(merge ? { todos, merge } : { todos }) });
   const messages = [];
   for (let i = 0; i < 40; i++) {
     messages.push({ id: `u${i}`, role: "user", text: `prompt ${i} with a } and a "quote"`, ts: now + i });
     const steps = [{ kind: "text", text: `reply ${i}` }, { kind: "tool", name: "Bash", detail: "ls" }];
-    if (i === 3) steps.push(todo([{ content: "old plan", status: "pending" }]));
-    if (i === 10) steps.push(todo([{ id: "a", content: "write it", status: "pending" }]));
-    if (i === 30) steps.push(todo([{ id: "a", status: "completed" }], true));
     messages.push({ id: `a${i}`, role: "assistant", text: "", state: "done", steps, ...(i === 5 ? { tasks: [{ id: "t1", type: "agent", status: "completed" }] } : {}), ts: now + i });
   }
   // Indented like the demo's files: the byte scan reads both.
@@ -195,7 +191,6 @@ test("a long chat comes a page at a time: its end with the whole chat's prompts,
   assert.strictEqual(page.run.kind, "task", "the run's own fields come along, the ones after `messages` too");
   assert.deepStrictEqual(page.prompts.map((p) => p.i), messages.map((m, i) => (m.role === "user" ? i : -1)).filter((i) => i >= 0), "every prompt in the chat");
   assert.strictEqual(page.prompts[1].text, 'prompt 1 with a } and a "quote"');
-  assert.deepStrictEqual(page.plan.map((c) => c.i), [21, 61], "the to-do calls a replay needs: the last full list on");
   assert.deepStrictEqual(page.tasks.map((t) => [t.i, t.task.id]), [[11, "t1"]]);
   const older = JSON.parse((await request(`/api/runs/long?before=${page.run.messages[0].id}&rows=20`)).text);
   assert.deepStrictEqual(older.messages.map((m) => m.id), messages.slice(older.from, page.from).map((m) => m.id));

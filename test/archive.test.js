@@ -171,8 +171,10 @@ test("workers Done with no PR and no worktree left are finished and go; new, imp
   store.writeConfig({ harness: { autoArchiveDays: 1, autoArchiveCleanup: true } });
   status.feed("pulls", { merged: [], closed: [{ url: `${GH}/20`, state: "CLOSED" }] });
   const said = [{ id: "m1", role: "assistant", text: "Done", state: "done" }];
-  const worker = (id, st, extra = {}, meta = {}) => {
+  const worker = (id, st, extra = {}, { plan, ...meta } = {}) => {
     tasks.writeMeta(id, { kind: "task", title: id, repo: tmp, worktree: path.join(tmp, `gone-${id}`), branch: id, status: st, ...meta });
+    // Its task list (server/plan.js).
+    if (plan) require("../server/plan").fold(id, { todos: plan.map((x) => ({ content: x.text, status: x.status })) });
     chat(id, "", { action: "acted", messages: said, ...extra });
   };
   const old = ["report", "follow-up", "errored", "unstarted-turn", "no-meta"];

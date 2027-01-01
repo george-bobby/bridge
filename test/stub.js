@@ -49,6 +49,10 @@
  *                             request, make the ticket write, which may ask again
  *   stub:stream=<n>           stream a reply as partial messages: n text deltas,
  *                             a tool call and its result, a second call's text
+ *   stub:failtask[=rerun]     a background `npm test` that fails (rerun: then passes
+ *                             when run again); the harness's check turn says "Checked."
+ *   stub:todo=<a>|<b>         write that to-do list (TodoWrite), every item pending;
+ *                             with stub:tododone, every item completed
  *   stub:tasks                run a subagent (its own tool call) and a background
  *                             command, with the task_* events Claude sends
  *   stub:background=<seconds>[,<id>]  (a worker's first turn, or a message that
@@ -285,6 +289,10 @@ async function turn(said) {
     return done("ok");
   }
   const d = directives(/^\[harness\] You changed code/.test(prompt) ? "" : briefText(prompt) + "\n" + prompt);
+  if (/^\[harness\] Check what you started/.test(prompt)) {
+    say("Checked.");
+    return done("ok");
+  }
   if (/^\[harness\] You changed code/.test(prompt)) {
     const b = directives(briefText(prompt));
     if (b["report-on-nudge"]) writeReport("ready-for-review");
@@ -366,6 +374,15 @@ async function turn(said) {
   }
   if (d.ask) await ask(d.ask);
   if (d.tasks) await tasks();
+  if (d.todo) {
+    const todos = String([].concat(d.todo)[0]).split("|").map((content) => ({ content, status: d.tododone ? "completed" : "pending", activeForm: content }));
+    out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "tu-todo", name: "TodoWrite", input: { todos } }] } });
+    out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-todo", content: "Todos have been modified successfully." }] } });
+  }
+  if (d.failtask) {
+    failTask("bf1", "failed");
+    if ([].concat(d.failtask).includes("rerun")) failTask("bf2", "completed");
+  }
   if (d.loop) scheduleOnce(Number([].concat(d.loop)[0]) || 1);
   if (d.artifact) [].concat(d.artifact).includes("quiet") ? leave() : artifact();
   posts(d);
@@ -494,6 +511,14 @@ async function tasks() {
   res("tu-bg", `Command running in background with ID: bg1. Output is being written to: ${file}`);
   out({ type: "system", subtype: "task_updated", task_id: "bg1", patch: { status: "completed", end_time: Date.now() } });
   out({ type: "system", subtype: "task_notification", task_id: "bg1", tool_use_id: "tu-bg", status: "completed", output_file: file, summary: "Background command \"Build\" completed (exit code 0)" });
+}
+
+/** A background `npm test` that ends `status`. */
+function failTask(id, status) {
+  out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: `tu-${id}`, name: "Bash", input: { command: "npm test", run_in_background: true } }] } });
+  out({ type: "system", subtype: "task_started", task_id: id, tool_use_id: `tu-${id}`, description: "Run the tests", is_backgrounded: true, task_type: "local_bash" });
+  out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: `tu-${id}`, content: `Command running in background with ID: ${id}.` }] } });
+  out({ type: "system", subtype: "task_notification", task_id: id, tool_use_id: `tu-${id}`, status, summary: `Background command "Run the tests" ${status} (exit code ${status === "failed" ? 1 : 0})` });
 }
 
 /** Like Claude: the process outlives the turn's result while the command runs, then a turn of its own reads it. */

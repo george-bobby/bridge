@@ -1107,6 +1107,21 @@ function seed(dataDir) {
     fs.mkdirSync(path.join(tdir, t.id), { recursive: true });
     fs.writeFileSync(path.join(tdir, t.id, "meta.json"), JSON.stringify({ kind: "task", repo: REPO, base: "main", createdAt: now() - DAY, ...t }, null, 1));
   }
+  // Task lists (server/plan.js): a worker's from its to-do tool, and the orchestrator's, two of its items owned by workers.
+  const item = (id, text, status, worker) => ({ id: String(id), text, status, ...(worker ? { worker } : {}) });
+  const PLANS = {
+    "t-241125-web-124-apple-pay": [item(1, "Serve the Apple Pay domain association file", "completed"), item(2, "Render the Payment Request Button behind wallets", "completed"), item(3, "Run checkout tests and verify in Safari", "in_progress")],
+    "orchestrator-storefront": [
+      item(1, "Apple Pay in the payment step (WEB-124)", "in_progress", "t-241125-web-124-apple-pay"),
+      item(2, "Rate limit on /api/search (WEB-131)", "in_progress", "t-241125-web-131-rate-limit"),
+      item(3, "Remind Alex to renew the staging TLS certificate", "completed"),
+      item(4, "Sum up what's waiting on review", "pending"),
+    ],
+  };
+  for (const [id, items] of Object.entries(PLANS)) {
+    fs.mkdirSync(path.join(tdir, id), { recursive: true });
+    fs.writeFileSync(path.join(tdir, id, "plan.json"), JSON.stringify({ items, next: items.length + 1, checked: "" }, null, 1));
+  }
   fs.writeFileSync(
     path.join(tdir, "t-241125-web-124-apple-pay", "report.md"),
     "---\nstatus: ready-for-review\npr: https://github.com/acme/storefront/pull/482\n---\n\n## TL;DR\nWEB-124 asked for Apple Pay in the checkout payment step. It now renders Stripe's Payment Request Button behind the `wallets` flag, Apple Pay only, and falls back to the card form when cancelled or unsupported. 23 checkout tests pass, including cancel and 3DS, and it was checked in Safari with a sandbox card. PR #482 is open and waits on a reviewer from payments.\n\n## For you\n- Turn on Apple Pay in the Stripe dashboard (Settings › Payment methods) before #482 ships: the button stays hidden until it is on.\n",

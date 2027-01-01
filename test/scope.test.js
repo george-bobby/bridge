@@ -348,7 +348,7 @@ test("bridge plan: a worker's task list, set, ticked and shown on its session", 
   assert.deepStrictEqual(p.map((x) => x.status), ["completed", "in_progress", "pending", "cancelled"]);
   assert.strictEqual((await plan("done", 9)).status, 400, "an item that isn't there");
   const summary = (await api("GET", "/api/runs")).runs.find((r) => r.runId === t.taskId);
-  assert.deepStrictEqual(summary.task.plan.map((x) => x.text), ["Reproduce", "Fix", "Test", "Write it up"]);
+  assert.deepStrictEqual(summary.plan.map((x) => x.text), ["Reproduce", "Fix", "Test", "Write it up"]);
 });
 
 test("Memory › Clean up: one chat in the project's main checkout, opened again while it runs", async () => {

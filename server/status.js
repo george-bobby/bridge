@@ -91,7 +91,7 @@ function withRelay(s) {
 function automatic(s, issue, pendingOwnPr = false) {
   const st = (s.task && s.task.status) || "";
   const pr = s.prUrl ? prs.get(norm(s.prUrl)) : null;
-  const unfinished = pendingOwnPr || (s.kind === "task" && unfinishedPlan(s.task));
+  const unfinished = pendingOwnPr || (s.kind === "task" && unfinishedPlan(s.plan));
   if (s.awaiting || jobs.isAwaiting(s.runId) || s.setup === "failed") return { status: "needs", from: "" };
   // Retrying: Bridge runs its failed turn again once the agent answers.
   if (s.live || jobs.isRunning(s.runId) || st === "working" || st === "retrying" || s.setup === "pending") return { status: "progress", from: "" };
@@ -154,7 +154,7 @@ function apply(s, own) {
 function finished(s, own, issue, pending) {
   const no = { finished: false, doneAt: 0 };
   if (s.status !== "done" || s.kind === "orchestrator" || s.live || s.awaiting || jobs.isRunning(s.runId) || jobs.isAwaiting(s.runId)) return no;
-  if (pending.length || (s.kind === "task" && unfinishedPlan(s.task))) return no;
+  if (pending.length || (s.kind === "task" && unfinishedPlan(s.plan))) return no;
   const st = (s.task && s.task.status) || "";
   const landed = own.map((u) => prs.get(norm(u))).filter(Boolean);
   const merged = landed.length > 0 && landed.every((p) => p.state === "MERGED");
@@ -169,8 +169,9 @@ function finished(s, own, issue, pending) {
   return { finished: true, doneAt: Math.max(...at) };
 }
 
-function unfinishedPlan(task) {
-  return !!task?.plan?.some((item) => item.status === "pending" || item.status === "in_progress");
+/** A task list (server/plan.js) with an item still to do. */
+function unfinishedPlan(items) {
+  return Array.isArray(items) && items.some((item) => item.status === "pending" || item.status === "in_progress");
 }
 
 /** A PR's state as the last pulls feed read it: OPEN, MERGED, CLOSED, or "" when no feed has it. */
