@@ -322,7 +322,8 @@ function cursor({ model: asked = "" } = {}) {
         const over = key === "awaitToolCall" && ((r.success || {}).complete || null);
         if (over && shells.has(String(over.taskId)) && over.exitCode != null) {
           const id = String(over.taskId);
-          return [toolResult(ev.call_id, `Background command finished (exit code ${over.exitCode})`, false), { type: "system", subtype: "task_notification", task_id: id, tool_use_id: shells.get(id).use, status: over.exitCode === 0 ? "completed" : "failed", summary: `Background command finished (exit code ${over.exitCode})` }];
+          const said = halted.has(id) ? "Background command stopped" : `Background command finished (exit code ${over.exitCode})`;
+          return [toolResult(ev.call_id, said, false), { type: "system", subtype: "task_notification", task_id: id, tool_use_id: shells.get(id).use, status: halted.has(id) ? "stopped" : over.exitCode === 0 ? "completed" : "failed", summary: said }];
         }
         if (key === "editToolCall") {
           const done = cursorEdited(args, r);
