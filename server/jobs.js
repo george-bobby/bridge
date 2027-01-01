@@ -438,6 +438,8 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
     ...(devin ? { live: true, steers: [], sendSteer: (t) => emit(ad.steer(t)) } : {}),
     // What it asks comes as a can_use_tool control request; the answer goes back in its protocol (settle).
     ...(ad.answer ? { answer: (id, response, to) => emit(ad.answer(id, response, to) || []) } : {}),
+    // One subagent or background command, in the agent's own way (agents.js `stopTask`).
+    ...(ad.stopTask ? { stopTask: (id) => ad.stopTask(id) } : {}),
   });
   events.emit("start", { runId: run.runId, kind, role });
   announceStart();
@@ -1076,6 +1078,7 @@ function answerLater(runId, askId, decision, config = store.readConfig()) {
 function stopTask(runId, taskId) {
   const job = running.get(runId);
   if (!job || !job.child) return false;
+  if (job.agent) return !!(job.stopTask && job.stopTask(taskId));
   return writeLine(job.child, { type: "control_request", request_id: `stop-${taskId}-${Date.now().toString(36)}`, request: { subtype: "stop_task", task_id: taskId } });
 }
 

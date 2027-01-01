@@ -8,6 +8,7 @@
  */
 
 const crypto = require("crypto");
+const fs = require("fs");
 const path = require("path");
 const projects = require("./projects");
 const env = require("./env");
@@ -336,6 +337,9 @@ function wire(child, runId, msgId, kind, gate = null) {
         t.background = !!ev.is_backgrounded;
         t.depth = Number(ev.spawn_depth) || 1;
         t.status = "running";
+        if (ev.output_file) t.outputFile = clip(ev.output_file, 1000);
+        // One its agent can't stop on its own (the app offers no Stop).
+        if (ev.stoppable === false) t.stoppable = false;
         // The tool call that started it says what a background command runs.
         const i = key.toolUseId ? toolStep.get(key.toolUseId) : undefined;
         const step = i === undefined ? null : stepAt(i);
@@ -374,6 +378,23 @@ function wire(child, runId, msgId, kind, gate = null) {
         if (!t.endedAt && t.status !== "running") t.endedAt = Date.now();
       });
     }
+  }
+
+  /** A background command's output an adapter hands over (Codex's terminals):
+   *  appended to `<task folder>/output/<id>.output`, the file its task tails. */
+  const outputs = new Map(); // task id -> bytes written
+  function onTaskOutput(ev) {
+    const id = String(ev.task_id || "");
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(id) || !ev.text) return;
+    const file = path.join(tasks.paths(runId).dir, "output", `${id}.output`);
+    const n = outputs.get(id);
+    if (n === undefined) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      taskPatch({ id }, (t) => (t.outputFile = file));
+    }
+    if ((n || 0) > 8 * 1024 * 1024) return;
+    fs.appendFileSync(file, ev.text);
+    outputs.set(id, (n || 0) + Buffer.byteLength(ev.text));
   }
 
   /** A subagent's own turn: its text and tool calls, onto its task. */
@@ -992,6 +1013,12 @@ function wire(child, runId, msgId, kind, gate = null) {
 
     if (ev.type === "system" && /^task_(started|progress|updated|notification)$/.test(ev.subtype || "")) {
       onTaskEvent(ev);
+      return;
+    }
+    if (ev.type === "system" && ev.subtype === "task_output") {
+      try {
+        onTaskOutput(ev);
+      } catch {}
       return;
     }
 

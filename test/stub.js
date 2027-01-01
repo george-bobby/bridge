@@ -665,6 +665,7 @@ function codex() {
   let abort = null;
   let stopped = false;
   let terminal = false;
+  let term = null; // the background terminal's end, which terminate brings forward
   let late = false; // stub:steerlate: the turn ends before the steer is answered, which is refused
   const note = (method, params) => out({ jsonrpc: "2.0", method, params: { threadId: thread, turnId: `tu${turns}`, ...params } });
   async function turn(text, id, params = {}) {
@@ -677,9 +678,16 @@ function codex() {
     // stub:bgterm=<seconds>: a command left running in a background terminal, its end reported after the turn.
     if (d.bgterm && !terminal) {
       terminal = true;
-      const cmd = { type: "commandExecution", id: "ex1", command: "sleep 4", status: "inProgress" };
+      const cmd = { type: "commandExecution", id: "ex1", command: "sleep 4", processId: "p1", status: "inProgress" };
       note("item/started", { item: cmd });
-      setTimeout(() => note("item/completed", { item: { ...cmd, status: "completed", exitCode: 0, aggregatedOutput: "bg-finished" } }), Number([].concat(d.bgterm)[0]) * 1000);
+      note("item/commandExecution/outputDelta", { itemId: "ex1", delta: "bg-started\n" });
+      const end = (exitCode) => {
+        clearTimeout(term.timer);
+        term = null;
+        note("item/completed", { item: { ...cmd, status: exitCode ? "failed" : "completed", exitCode, aggregatedOutput: "bg-finished" } });
+      };
+      term = { end, timer: setTimeout(() => end(0), Number([].concat(d.bgterm)[0]) * 1000) };
+      setTimeout(() => note("item/commandExecution/outputDelta", { itemId: "ex1", delta: "bg-later\n" }), 500);
     }
     if (d.wait) await hold(d, (r) => (abort = r));
     abort = null;
@@ -736,6 +744,11 @@ function codex() {
       }
       steers.push((p.input || []).map((b) => b.text).join(""));
       return rpcReply(m.id, { turnId: p.expectedTurnId });
+    }
+    if (m.method === "thread/backgroundTerminals/terminate") {
+      rpcReply(m.id, { terminated: !!term && p.processId === "p1" });
+      if (term && p.processId === "p1") term.end(143);
+      return;
     }
     if (m.method === "turn/interrupt") {
       rpcReply(m.id, {});

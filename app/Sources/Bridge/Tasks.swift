@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 // A session's subagents and background commands (server/stream.js folds
-// Claude's task_* events into each message's `tasks`): the button over the
+// Claude's task_* events, and the other agents' as their adapters report
+// them, into each message's `tasks`): the button over the
 // composer, its list, a card in the transcript where each one started, and
 // a tab per task with the subagent's own steps or the command's live output.
 
@@ -21,6 +22,8 @@ struct AgentTask: Identifiable, Hashable {
     var background: Bool { j["background"].bool }
     var status: String { j["status"].nonEmpty ?? "running" }
     var running: Bool { status == "running" }
+    /// Its agent can stop it on its own (Devin's shells and Cursor's and Devin's subagents can't).
+    var stoppable: Bool { j["stoppable"].isNull || j["stoppable"].bool }
     var startedAt: Double { j["startedAt"].double / 1000 }
     var endedAt: Double { j["endedAt"].double / 1000 }
     var tokens: Int { j["tokens"].int }
@@ -358,7 +361,7 @@ struct TaskListRow: View {
                 }
             }
             Spacer(minLength: 6.z)
-            if t.running && hover.v {
+            if t.running && t.stoppable && hover.v {
                 Button { Task { await model.stopAgentTask(runId, t) } } label: { Image(systemName: "stop.fill").font(T.ui(9)) }
                     .buttonStyle(LButton(.danger, square: true)).help("Stop this task")
                     .transition(.opacity)
@@ -496,7 +499,7 @@ struct TaskHeader: View {
 
     @ViewBuilder var actions: some View {
         let t = task
-        if t.running {
+        if t.running && t.stoppable {
             if compact {
                 IconButton(icon: "stop.fill", help: "Stop this task", tint: T.red) { Task { await model.stopAgentTask(runId, t) } }
             } else {

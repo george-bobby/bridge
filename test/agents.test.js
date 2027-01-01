@@ -249,7 +249,7 @@ test("a Devin subagent's steps go to its task, not the parent's transcript", () 
   let evs = d.feed(d.update({ sessionUpdate: "tool_call", toolCallId: "run1", title: "Ran explore subagent", rawInput: { profile: "subagent_explore", task, title: "Read a.txt" } }, { "cognition.ai/inferenceToolName": "run_subagent" }));
   assert.deepEqual(evs[0].message.content[0], { type: "tool_use", id: "run1", name: "Task", input: { description: "Read a.txt", prompt: task, subagent_type: "subagent_explore" } });
   evs = d.feed(d.update({ sessionUpdate: "tool_call_update", toolCallId: "ag1", status: "in_progress" }, { "cognition.ai/subagent_started": { agentId: "ag1", title: "Read a.txt", task, profile: "Explore" } }));
-  assert.deepEqual(evs, [{ type: "system", subtype: "task_started", task_id: "ag1", tool_use_id: "run1", description: "Read a.txt", subagent_type: "Explore", prompt: task }]);
+  assert.deepEqual(evs, [{ type: "system", subtype: "task_started", task_id: "ag1", tool_use_id: "run1", description: "Read a.txt", subagent_type: "Explore", prompt: task, stoppable: false }]);
   evs = d.feed(d.update({ sessionUpdate: "tool_call", toolCallId: "t9", kind: "read", rawInput: { file_path: "/w/a.txt" } }, { "cognition.ai/inferenceToolName": "read", "cognition.ai/subagent_context": { parentAgentId: "ag1" } }));
   assert.equal(evs[0].parent_tool_use_id, "run1");
   assert.deepEqual(d.feed(d.update(usage(5000, 5000, 10, 0, 1000000, { "cognition.ai/subagent_context": { parentAgentId: "ag1" } }))), [], "its calls fill its own window, not the chat's");
@@ -339,7 +339,7 @@ test("Codex resumes its thread in its own plan mode, what it asks goes to Bridge
     const feed = (...msgs) => msgs.flatMap((m) => ad.line(JSON.stringify(m)));
     const last = () => sent.filter((m) => m.method && m.id != null).at(-1);
     const reply = (result) => feed({ jsonrpc: "2.0", id: last().id, result });
-    const note = (method, params) => ({ jsonrpc: "2.0", method, params: { threadId: "th9", turnId: "tu1", ...params } });
+    const note = (method, params) => ({ jsonrpc: "2.0", method, params: { threadId: opts.sessionId, turnId: "tu1", ...params } });
     return { ad, sent, feed, last, reply, note };
   };
   const c = codex({ sessionId: "th9", permissionMode: "plan" });
@@ -583,4 +583,125 @@ test("Codex and Devin run protocol servers; Cursor streams partial output", () =
   assert.deepEqual(agents.command("devin", { workdir: "/w" }).args, ["acp", "--process-model", "in-process"]);
   assert.deepEqual(agents.command("codex", { workdir: "/w", sessionId: "th1", permissionMode: "plan" }), { bin: "codex", args: ["app-server"], rpc: true });
   assert.ok(agents.command("cursor", { workdir: "/w" }).args.includes("--stream-partial-output"));
+});
+
+const sys = (evs, subtype) => evs.filter((e) => e.type === "system" && e.subtype === subtype);
+
+test("Cursor's subagents are tasks: started with the call, its conversation and summary when it comes back whole; not stoppable", () => {
+  const ad = agents.adapter("cursor");
+  const feed = (ev) => ad.line(JSON.stringify(ev));
+  // Recorded shapes (cursor-agent 2026.12.29): taskToolCall started, then completed with its conversation.
+  const args = { description: "Read number from a.txt", prompt: "Read a.txt and report the number.", subagentType: { unspecified: {} }, model: "claude-opus-5-5-xhigh", agentId: "7d9b" };
+  let evs = feed({ type: "tool_call", subtype: "started", call_id: "c1", tool_call: { taskToolCall: { args } } });
+  assert.deepEqual(sys(evs, "task_started"), [{ type: "system", subtype: "task_started", task_id: "c1", tool_use_id: "c1", description: "Read number from a.txt", subagent_type: "", prompt: "Read a.txt and report the number.", stoppable: false }]);
+  const steps = [{ toolCall: { readToolCall: { args: { path: "/w/a.txt" }, result: { success: { content: "The number is 42." } } } } }, { assistantMessage: { text: "42" } }];
+  evs = feed({ type: "tool_call", subtype: "completed", call_id: "c1", tool_call: { taskToolCall: { args, result: { success: { conversationSteps: steps, agentId: "cb0b", isBackground: false, durationMs: "5249" } } } } });
+  const sub = evs.filter((e) => e.parent_tool_use_id === "c1");
+  assert.deepEqual(sub.map((e) => e.message.content[0].type), ["tool_use", "tool_result", "text"], "its steps go to its task");
+  assert.equal(sub[0].message.content[0].name, "Read");
+  assert.deepEqual(sys(evs, "task_notification")[0], { type: "system", subtype: "task_notification", task_id: "c1", tool_use_id: "c1", status: "completed", summary: "42", usage: { duration_ms: 5249 } });
+  assert.equal(evs.at(-1).message.content[0].content, "42", "the call's own result is what it reported");
+  assert.equal(ad.stopTask("c1"), false);
+});
+
+test("Cursor's background shells are background commands: its terminals file, ended by an await or Cursor's own notice, stopped by their pid", () => {
+  const ad = agents.adapter("cursor");
+  const feed = (ev) => ad.line(JSON.stringify(ev));
+  const args = { command: "sleep 25; echo bg-done > bg.txt", isBackground: true, description: "Background sleep" };
+  feed({ type: "tool_call", subtype: "started", call_id: "s1", tool_call: { shellToolCall: { args } } });
+  let evs = feed({ type: "tool_call", subtype: "completed", call_id: "s1", tool_call: { shellToolCall: { args, result: { success: { command: args.command, exitCode: 0, stdout: "", shellId: 161842, pid: 999999999, backgroundReason: "SHELL_BACKGROUND_REASON_USER_REQUEST" }, isBackground: true, terminalsFolder: "/h/.cursor/projects/w/terminals" } } } });
+  assert.equal(evs[0].message.content[0].content, "Command running in background with ID: 161842");
+  assert.deepEqual(sys(evs, "task_started")[0], { type: "system", subtype: "task_started", task_id: "161842", tool_use_id: "s1", description: "Background sleep", is_backgrounded: true, task_type: "local_bash", output_file: "/h/.cursor/projects/w/terminals/161842.txt" });
+  evs = feed({ type: "tool_call", subtype: "completed", call_id: "a1", tool_call: { awaitToolCall: { args: { taskId: "161842" }, result: { success: { complete: { taskId: "161842", outputFilePath: "/h/.cursor/projects/w/terminals/161842.txt", exitCode: 0 } } } } } });
+  assert.deepEqual(sys(evs, "task_notification")[0], { type: "system", subtype: "task_notification", task_id: "161842", tool_use_id: "s1", status: "completed", summary: "Background command finished (exit code 0)" });
+  // Not awaited: Cursor's process waits for it and says so itself.
+  evs = feed({ type: "system", subtype: "task_notification", task_id: "161842", status: "success", title: "Background sleep" });
+  assert.deepEqual(evs, [{ type: "system", subtype: "task_notification", task_id: "161842", tool_use_id: "s1", status: "completed", summary: "Background command finished" }]);
+  assert.deepEqual(feed({ type: "system", subtype: "task_notification", task_id: "nope", status: "success" }), [], "one it never started is nobody's");
+  assert.equal(ad.stopTask("161842"), false, "a pid that's gone can't be stopped");
+  assert.equal(ad.stopTask("other"), false);
+});
+
+test("Devin's background shells are background commands until their shell exits, or kill_shell ends them; ACP can't stop one", () => {
+  const d = devin({ permissionMode: "bypassPermissions" });
+  d.ad.prompt("Run it in the background.");
+  d.reply({});
+  d.reply({ sessionId: "s1", modes: modes("bypass"), configOptions: [] });
+  // Recorded shapes (devin 3000.18.13): the exec stays in progress, its background meta names the shell.
+  d.feed(d.update({ sessionUpdate: "tool_call", toolCallId: "x1", title: "Ran sleep", kind: "execute", rawInput: { command: "sleep 25", timeout: 0 } }, { "cognition.ai/inferenceToolName": "exec" }));
+  let evs = d.feed(d.update({ sessionUpdate: "tool_call_update", toolCallId: "x1", status: "in_progress" }, { "cognition.ai/inferenceToolName": "exec", "cognition.ai/background": true, "cognition.ai/backgroundRequested": true, "cognition.ai/backgroundShellId": "63e3b8", "cognition.ai/backgroundCommand": "sleep 25" }));
+  assert.equal(evs[0].message.content[0].content, "Command running in background with ID: 63e3b8", "the call is answered when it goes to the background");
+  assert.deepEqual(sys(evs, "task_started")[0], { type: "system", subtype: "task_started", task_id: "63e3b8", tool_use_id: "x1", description: "sleep 25", is_backgrounded: true, task_type: "local_bash", stoppable: false });
+  assert.deepEqual(d.feed(d.update({ sessionUpdate: "tool_call_update", toolCallId: "x1", status: "in_progress" }, { "cognition.ai/inferenceToolName": "exec", "cognition.ai/background": true, "cognition.ai/backgroundShellId": "63e3b8" })), [], "said again, nothing new");
+  evs = d.feed(d.update({ sessionUpdate: "tool_call_update", toolCallId: "x1", status: "completed" }, { "cognition.ai/inferenceToolName": "exec", terminal_exit: { terminal_id: "63e3b8", exit_code: 0, signal: null } }));
+  assert.deepEqual(evs, [{ type: "system", subtype: "task_notification", task_id: "63e3b8", tool_use_id: "x1", status: "completed", summary: "Background command finished (exit code 0)" }]);
+  assert.deepEqual(d.feed(d.update({ sessionUpdate: "tool_call_update", toolCallId: "x1" }, { "cognition.ai/inferenceToolName": "exec" })), []);
+  // Another, ended by Devin's kill_shell.
+  d.feed(d.update({ sessionUpdate: "tool_call", toolCallId: "x2", kind: "execute", rawInput: { command: "npm run dev" } }, { "cognition.ai/inferenceToolName": "exec" }));
+  d.feed(d.update({ sessionUpdate: "tool_call_update", toolCallId: "x2", status: "in_progress" }, { "cognition.ai/inferenceToolName": "exec", "cognition.ai/background": true, "cognition.ai/backgroundShellId": "aa11" }));
+  d.feed(d.update({ sessionUpdate: "tool_call", toolCallId: "k1", rawInput: { shell_id: "aa11" } }, { "cognition.ai/inferenceToolName": "kill_shell" }));
+  evs = d.feed(d.update({ sessionUpdate: "tool_call_update", toolCallId: "k1", status: "completed", content: [{ type: "content", content: { type: "text", text: "Killed shell aa11" } }] }));
+  assert.deepEqual(sys(evs, "task_notification")[0], { type: "system", subtype: "task_notification", task_id: "aa11", tool_use_id: "x2", status: "stopped", summary: "Background command stopped" });
+  assert.equal(d.ad.stopTask, undefined, "ACP has no way to stop one shell");
+});
+
+test("Codex's subagents are tasks: their thread's items are its steps, and their turn's end never ends the parent's", () => {
+  const sent = [];
+  const ad = agents.adapter("codex", { send: (m) => sent.push(m), workdir: "/w", permissionMode: "bypassPermissions" });
+  const feed = (...msgs) => msgs.flatMap((m) => ad.line(JSON.stringify(m)));
+  const last = () => sent.filter((m) => m.method && m.id != null).at(-1);
+  const reply = (result) => feed({ jsonrpc: "2.0", id: last().id, result });
+  const main = "th-main", kid = "th-kid";
+  const note = (method, params, threadId = main) => ({ jsonrpc: "2.0", method, params: { threadId, ...params } });
+  ad.prompt("Use a subagent.");
+  reply({});
+  reply({ thread: { id: main } });
+  reply({ turn: { id: "tu1" } });
+  // Recorded shapes (codex 0.180.0, multi_agent): the parent's subAgentActivity, then the child thread's own notices.
+  const act = (kind, id) => ({ type: "subAgentActivity", id, kind, agentThreadId: kid, agentPath: "/root/read", model: "gpt-6.3-astra" });
+  let evs = feed(note("item/started", { item: act("started", "call_1") }), note("item/completed", { item: act("started", "call_1") }));
+  assert.equal(evs.filter((e) => e.type === "assistant")[0].message.content[0].name, "Task");
+  assert.deepEqual(sys(evs, "task_started"), [{ type: "system", subtype: "task_started", task_id: kid, tool_use_id: "call_1", description: "read" }], "once");
+  evs = feed(
+    note("turn/started", { turn: { id: "tu-kid" } }, kid),
+    note("item/agentMessage/delta", { itemId: "m1", delta: "Reading" }, kid),
+    note("item/started", { item: { type: "commandExecution", id: "e1", command: "/bin/zsh -lc 'cat a.txt'", processId: "6483", status: "inProgress" } }, kid),
+    note("item/completed", { item: { type: "commandExecution", id: "e1", command: "/bin/zsh -lc 'cat a.txt'", status: "completed", aggregatedOutput: "The number is 42.\n", exitCode: 0 } }, kid),
+    note("item/completed", { item: { type: "agentMessage", id: "m2", text: "42" } }, kid),
+    note("thread/tokenUsage/updated", { tokenUsage: { last: { inputTokens: 9000, outputTokens: 5 }, modelContextWindow: 258400 } }, kid),
+  );
+  assert.ok(evs.every((e) => e.parent_tool_use_id === "call_1"), "nothing of the child's reaches the parent's transcript or meter");
+  assert.deepEqual(evs.map((e) => e.message.content[0].type), ["tool_use", "tool_result", "text"]);
+  assert.equal(ad.stopTask(kid), true, "a running subagent stops by its own turn");
+  assert.deepEqual(sent.at(-1).params, { threadId: kid, turnId: "tu-kid" });
+  assert.equal(sent.at(-1).method, "turn/interrupt");
+  assert.deepEqual(feed(note("turn/completed", { turn: { id: "tu-kid", status: "completed" } }, kid)), [], "its turn's end isn't this turn's");
+  evs = feed(note("item/started", { item: act("completed", "done-1") }));
+  assert.deepEqual(sys(evs, "task_notification")[0], { type: "system", subtype: "task_notification", task_id: kid, tool_use_id: "call_1", status: "completed", summary: "42" });
+  assert.equal(evs.at(-1).message.content[0].content, "42");
+  assert.deepEqual(feed(note("item/completed", { item: act("completed", "done-1") })), [], "once");
+  evs = feed(note("turn/completed", { turn: { id: "tu1", status: "completed" } }));
+  assert.equal(evs.at(-1).type, "result", "the parent's own end ends the turn");
+});
+
+test("Codex's background terminal streams its output to its task and stops through Codex", () => {
+  const sent = [];
+  const ad = agents.adapter("codex", { send: (m) => sent.push(m), workdir: "/w", permissionMode: "bypassPermissions" });
+  const feed = (...msgs) => msgs.flatMap((m) => ad.line(JSON.stringify(m)));
+  const last = () => sent.filter((m) => m.method && m.id != null).at(-1);
+  const reply = (result) => feed({ jsonrpc: "2.0", id: last().id, result });
+  const note = (method, params) => ({ jsonrpc: "2.0", method, params: { threadId: "th1", ...params } });
+  ad.prompt("Start the dev server.");
+  reply({});
+  reply({ thread: { id: "th1" } });
+  reply({ turn: { id: "tu1" } });
+  const cmd = { type: "commandExecution", id: "exec-1", command: "/bin/zsh -lc 'npm run dev'", processId: "18645", status: "inProgress" };
+  feed(note("item/started", { item: cmd }), note("item/commandExecution/outputDelta", { itemId: "exec-1", delta: "ready on :3000\n" }));
+  let evs = feed(note("turn/completed", { turn: { id: "tu1", status: "completed" } }));
+  assert.deepEqual(sys(evs, "task_output"), [{ type: "system", subtype: "task_output", task_id: "exec-1", text: "ready on :3000\n" }], "what it said before it was a terminal");
+  assert.equal(evs.at(-1).type, "result");
+  assert.deepEqual(feed(note("item/commandExecution/outputDelta", { itemId: "exec-1", delta: "GET /\n" })), [{ type: "system", subtype: "task_output", task_id: "exec-1", text: "GET /\n" }], "and after its turn");
+  assert.equal(ad.stopTask("exec-1"), true);
+  assert.deepEqual([sent.at(-1).method, sent.at(-1).params], ["thread/backgroundTerminals/terminate", { threadId: "th1", processId: "18645" }]);
+  assert.equal(ad.stopTask("exec-2"), false);
 });
