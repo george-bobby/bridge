@@ -201,7 +201,7 @@ struct ProjectAutomation: View {
     func githubDetail(_ p: Project) -> String {
         let login = p.j["github"]["login"].string
         if login.isEmpty { return "Default is gh's active account; pick one for this project only" }
-        if githubMissing(p) { return "gh isn't signed in to \(login): Git and PRs here stop until you run gh auth login" }
+        if githubMissing(p) { return "gh isn't signed in to \(login): pushes, pulls and PRs here stop until you run gh auth login" }
         return "Git and gh here run as \(login); gh's active account stays"
     }
 
