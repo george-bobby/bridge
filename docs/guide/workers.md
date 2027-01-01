@@ -56,6 +56,8 @@ The transcript streams as the agent works, on every agent: its replies and think
 - **Fork**: hover a worker's reply and click the branch icon (Fork from here), or right-click the chat › Fork Chat, for a new worker that carries on from that point in a worktree of its own, on a new branch. The original chat and its files stay as they are. A worker in a folder that isn't a git checkout has no worktree to copy: its fork works in the same folder. Forking from an earlier reply whose files have changed since asks which files the fork starts with: as they are now, or as they were then.
 - **Resume**: when the latest turn stopped or failed partway (an error, a crash, a server restart), Retry and Resume sit under it: Retry sends its prompt again, Resume carries on from where it stopped in the same session.
 
+On Claude Code and Codex a retry or fork carries on in a copy of the agent's own session, cut at that point. Cursor and Devin can't cut a session, so they start a new one with a summary of the chat up to there.
+
 Bridge keeps a checkpoint of a worker's files at the start of every turn (whatever the agent, whatever tool made the change; not ignored files or untracked ones over 5 MB), which is what Retry puts back and Fork starts from. Nothing can be retried or forked while a turn runs.
 
 ### Sending

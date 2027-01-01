@@ -759,6 +759,8 @@ function codex() {
     if (m.method === "initialize") return rpcReply(m.id, { userAgent: "stub" });
     if (m.method === "thread/start") thread = `th-${process.pid}`;
     if (m.method === "thread/resume") thread = p.threadId;
+    // A fork through a turn: a thread of its own, named for where it was cut.
+    if (m.method === "thread/fork") thread = `${p.threadId}~${p.lastTurnId}`;
     if (m.method === "turn/steer") {
       const refuse = () => out({ jsonrpc: "2.0", id: m.id, error: { code: -32600, message: "no active turn" } });
       if (!steers) return refuse();

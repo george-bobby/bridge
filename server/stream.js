@@ -1065,10 +1065,17 @@ function wire(child, runId, msgId, kind, gate = null) {
         woke = "";
       }
     }
+    // Codex's turn that this reply ran: where a later retry or fork cuts its thread.
+    if (ev.type === "system" && ev.subtype === "turn_point") {
+      if (ev.turn_id) patch((m) => (m.turnId = String(ev.turn_id)));
+      return;
+    }
     if (ev.type === "system" && ev.subtype === "init" && ev.bridgeAgent && ev.session_id) {
       if (owner) owner.session = ev.session_id;
       commit((m, run) => {
         run.agentSessions = { ...(run.agentSessions || {}), [ev.bridgeAgent]: ev.session_id };
+        // A forked thread exists once Codex made it: later turns resume it.
+        if (run.resumeAt && run.resumeAt.agent === ev.bridgeAgent) delete run.resumeAt;
         // The session this reply ran in, as Claude's are stamped: the meter reads no reading across sessions.
         m.session = ev.session_id;
       });

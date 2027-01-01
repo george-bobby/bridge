@@ -476,7 +476,7 @@ const canUse = (id, tool, input, { toolUseId = "", reason = "", user = false } =
  * in the same process and reply: a further turn in the mode it was approved
  * into, out of plan mode, with Codex's own "Implement the plan.".
  */
-function appServer({ send, workdir = "", sessionId = "", permissionMode = "", model = "", effort = "", tier = "", memoryDir = "", taskDir = "", compact = false, guard = "" }) {
+function appServer({ send, workdir = "", sessionId = "", permissionMode = "", model = "", effort = "", tier = "", memoryDir = "", taskDir = "", compact = false, guard = "", fork = null }) {
   let started = Date.now();
   let mode = permissionMode;
   const rpc = client(send);
@@ -748,19 +748,21 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
     }
     if (method === "turn/completed") {
       const turn = q.turn || {};
+      // Where a later retry or fork can cut the thread (thread/fork through this turn).
+      const point = turn.id ? [{ type: "system", subtype: "turn_point", turn_id: turn.id }] : [];
       // What still runs is a background terminal, listed before the result so the process is kept for it.
       const kept = [...running].filter(([id]) => !terminals.has(id));
       for (const [id, c] of kept) terminals.set(id, c);
       const bg = kept.length ? [...kept.flatMap(([id, c]) => [{ type: "system", subtype: "task_started", task_id: id, tool_use_id: id, description: c, is_backgrounded: true, task_type: "local_bash" }, ...(outputs.get(id) ? [{ type: "system", subtype: "task_output", task_id: id, text: outputs.get(id) }] : [])]), bgList()] : [];
       // Bridge stopped it: the stop says how it ended. Its interrupt: an aborted turn.
-      if (turn.status === "interrupted") return stopping ? [...bg, ...result({ subtype: "error_during_execution", result: last })] : p.close();
+      if (turn.status === "interrupted") return stopping ? [...point, ...bg, ...result({ subtype: "error_during_execution", result: last })] : [...point, ...p.close()];
       // A plan proposed: its build waits for the answer (answer), and so does the reply's end.
-      if (turn.status !== "failed" && plan && mode === "plan" && !asked) return [...bg, ...proposed()];
+      if (turn.status !== "failed" && plan && mode === "plan" && !asked) return [...point, ...bg, ...proposed()];
       const end = turn.status === "failed" ? result({ subtype: "error", result: words(turn.error || {}) || trouble || last || "Codex failed" }) : result();
-      if (!asked) return [...bg, ...end];
+      if (!asked) return [...point, ...bg, ...end];
       // Only the result waits for the steers' answers: the terminals' events go now, in order.
       held = end;
-      return bg;
+      return [...point, ...bg];
     }
     return [];
   };
@@ -817,14 +819,18 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
           planMode = ((r2.collaborationMode || {}).mode || "") === "plan";
         };
         return trusted(() => {
-          if (thread) return rpc.request("thread/resume", { threadId: thread, cwd: workdir, excludeTurns: true }, (r2, e2) => (e2 ? fail(e2) : (opened(r2), go())));
           const { approvalPolicy, approvalsReviewer } = codexAccess(mode);
-          return rpc.request("thread/start", { cwd: workdir, approvalPolicy, ...(approvalsReviewer ? { approvalsReviewer } : {}), ...(model ? { model } : {}) }, (r2, e2) => {
+          const reviewer = approvalsReviewer ? { approvalsReviewer } : {};
+          const started = (r2, e2) => {
             if (e2) return fail(e2);
             thread = (r2.thread || {}).id || "";
             opened(r2);
             return go();
-          });
+          };
+          // A retry or a fork: a copy of the thread that wrote the last reply kept, through its turn (rewind.js).
+          if (fork) return rpc.request("thread/fork", { threadId: fork.from, lastTurnId: fork.at, cwd: workdir, approvalPolicy, ...reviewer, excludeTurns: true, ...(model ? { model } : {}) }, started);
+          if (thread) return rpc.request("thread/resume", { threadId: thread, cwd: workdir, excludeTurns: true }, (r2, e2) => (e2 ? fail(e2) : (opened(r2), go())));
+          return rpc.request("thread/start", { cwd: workdir, approvalPolicy, ...reviewer, ...(model ? { model } : {}) }, started);
         });
       });
     },
