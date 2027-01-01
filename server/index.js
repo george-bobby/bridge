@@ -1639,8 +1639,7 @@ if (projects.withRoot().some((project) => Object.values(project.agents || {}).so
 // before the first render (and, on the first boot with seen times, seed
 // them from each chat's own), start what a restart held, then recovery
 // turns lost workers into outcomes, and schedules run what came due meanwhile.
-store.settleInterrupted();
-jobs.resumeHeld();
+jobs.resumeHeld(store.settleInterrupted());
 harness.start();
 require("./schedules").start();
 require("./upgrades").start();

@@ -182,9 +182,11 @@ struct ActionRow: View {
     }
 }
 
-/// A restart waiting for chats mid-turn (server/restart.js): what it waits
-/// on and when it goes anyway; Cancel lets the held turns start, Restart now
-/// cuts the running ones off.
+/// A restart under way (Check for updates, Save & restart, `npm restart`)
+/// waiting for chats mid-turn (server/restart.js): what it waits on, that
+/// nothing is lost (jobs.resumeHeld), and when it goes anyway; Don't restart
+/// lets the held turns start, Restart now stops the running ones, which pick
+/// up after it.
 struct RestartCard: View {
     @Environment(AppModel.self) var model
     let plan: JSON
@@ -196,24 +198,27 @@ struct RestartCard: View {
                 Image(systemName: "arrow.triangle.2.circlepath").font(T.ui(11, .semibold)).foregroundStyle(T.orange)
                 Text(ready ? "Restarting the server…" : "Server restart waiting").font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1)
             }
-            if !ready {
-                Text(detail).font(T.ui(11.5)).foregroundStyle(T.text2).lineLimit(5).fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 6.z) {
-                    Spacer(minLength: 0)
-                    Button("Cancel") { Task { await model.cancelRestart() } }.buttonStyle(LButton(small: true))
-                    Button("Restart now") { Task { await model.restartServer(now: true) } }.buttonStyle(LButton(.primary, small: true))
-                        .help("Restart now, stopping the chats mid-turn")
-                }
-            }
+            Text(ready ? "Chats pick up where they left off once it's back." : detail).font(T.ui(11.5)).foregroundStyle(T.text2).lineLimit(5).fixedSize(horizontal: false, vertical: true)
+            if !ready { buttons }
         }
         .padding(10.z)
         .frame(maxWidth: .infinity, alignment: .leading)
         .warningBox(radius: 8)
     }
 
+    var buttons: some View {
+        HStack(spacing: 6.z) {
+            Spacer(minLength: 0)
+            Button("Don't restart") { Task { await model.cancelRestart() } }.buttonStyle(LButton(small: true))
+                .help("Call the restart off: waiting messages go now")
+            Button("Restart now") { Task { await model.restartServer(now: true) } }.buttonStyle(LButton(.primary, small: true))
+                .help("Restart now: chats mid-turn stop and pick up where they left off after it")
+        }
+    }
+
     var detail: String {
         let names = plan["waiting"].array.map { $0["title"].string + ($0["awaiting"].bool ? " (asking you)" : "") }
-        return "Waiting for \(names.joined(separator: ", ")) to finish. New turns wait for it; it restarts anyway at \(Fmt.clock(plan["deadline"].double / 1000))."
+        return "Waiting for \(names.joined(separator: ", ")) to finish. New messages wait too; nothing is lost. Goes anyway at \(Fmt.clock(plan["deadline"].double / 1000))."
     }
 }
 

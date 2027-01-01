@@ -136,8 +136,9 @@
  * stdin (logged as `oneshot`), $STUB_SUGGEST (or a stock line) as the result,
  * $STUB_ONESHOT_MS later.
  *
- * Follow-up turns: an "[harness] <name> answered" message writes a
- * ready-for-review report; anything else repeats the brief's directives.
+ * Follow-up turns: an "[harness] <name> answered" message (or a relaunch, or
+ * a restart's resume) writes a ready-for-review report; anything else
+ * repeats the brief's directives.
  * Every argv and every prompt is appended to $STUB_LOG, so tests can check
  * the flags and what each turn was told; so is each process's exit, with
  * its pid and time like its argv line, so tests can tell turns never overlap.
@@ -280,7 +281,7 @@ async function turn(said) {
     out({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 42000, post_tokens: 6000 } });
     return done("", { num_turns: 0 });
   }
-  if (/^\[harness\] (\S+ answered|\S+ approved|Relay is on, so|You were interrupted|Your last turn was stuck)/.test(prompt)) {
+  if (/^\[harness\] (\S+ answered|\S+ approved|Relay is on, so|You were interrupted|Your last turn was stuck|Bridge's server restarted)/.test(prompt)) {
     if (/^\[harness\] \S+ approved/.test(prompt) && /stub:approve\b/.test(prompt)) await ask(true);
     // An orchestrator has no report.
     const b = directives(briefText(prompt));

@@ -151,12 +151,8 @@ final class AppModel {
     /// The server's `restart`: a pending restart (`plan`: what it waits on) and
     /// what one would apply (`stale`: server/, .env changed since it started).
     var restart: JSON = .null
-    /// The `stale` list Later was clicked on: the banner stays away until it changes.
-    var restartLater: [String] = []
+    /// A restart under way, waiting on chats mid-turn: the sidebar's card above Settings.
     var restartPlan: JSON? { connected && !restart["plan"].isNull ? restart["plan"] : nil }
-    var serverStale: [String] { restart["stale"].array.map(\.string) }
-    /// Settings' restart banner: something to apply, no restart under way, not put off.
-    var restartOwed: Bool { !serverStale.isEmpty && serverStale != restartLater && restartPlan == nil }
     var notifyAsks = UserDefaults.standard.object(forKey: "notify.asks") as? Bool ?? true {
         didSet { UserDefaults.standard.set(notifyAsks, forKey: "notify.asks") }
     }
@@ -1061,7 +1057,7 @@ final class AppModel {
         var ok = false
         await act {
             try await API.post("/api/env", ["values": values])
-            if restart { await self.restartServer() } else { self.say("Saved to .env. Restart the server to apply it") }
+            if restart { await self.restartServer() } else { self.say("Saved. It applies the next time the server restarts: Save & restart, or Check for updates") }
             ok = true
         }
         return ok
@@ -1072,7 +1068,7 @@ final class AppModel {
         do {
             let plan = try await API.post("/api/restart", now ? ["now": true] : [:])["plan"]
             let n = plan["waiting"].array.count
-            say(now || n == 0 ? "The server is restarting" : "The server restarts once \(n) chat\(n == 1 ? "" : "s") finish\(n == 1 ? "es" : "")")
+            say(now || n == 0 ? "The server is restarting: chats pick up where they left off once it's back" : "The server restarts once \(n == 1 ? "a chat finishes its turn" : "\(n) chats finish their turns"). New messages wait for it")
         } catch {
             say("Couldn't restart the server: \(error.localizedDescription)", bad: true)
         }
@@ -1080,8 +1076,9 @@ final class AppModel {
 
     func cancelRestart() async {
         _ = try? await API.delete("/api/restart")
-        say("Restart called off: held turns start now")
+        say("Restart called off: waiting messages go now")
     }
+
 
     /// Checking GitHub for a release, then running scripts/update.sh.
     var updateChecking = false
@@ -1155,31 +1152,55 @@ final class AppModel {
     }
 
     private func confirmUpdate(_ plan: JSON) {
+        let newer = plan["newer"].bool
+        let info = (newer ? "You're on v\(AppModel.version). " : "Bridge is up to date, but its server still runs older code. ") + updateLines(plan).joined(separator: " ") + accessLine(plan)
+        if confirm(newer ? "Update Bridge?" : "Restart Bridge's server?", info, button: newer ? "Update and relaunch" : "Restart and relaunch") { update(plan) }
+    }
+
+    /// What an update will do, in plain words, one sentence each.
+    private func updateLines(_ plan: JSON) -> [String] {
         var lines: [String] = []
         if plan["merge"].bool {
             let n = plan["behind"].int
-            lines.append("Pulls \(n) new commit\(n == 1 ? "" : "s") into \(bridgeRoot).")
-        } else if !plan["reason"].string.isEmpty {
-            lines.append("Git left alone: \(plan["reason"].string).")
+            lines.append("Brings Bridge's folder up to date (\(n == 1 ? "1 new change" : "\(n) new changes")).")
+        } else if plan["behind"].int > 0, !plan["reason"].string.isEmpty {
+            lines.append("Leaves Bridge's folder as it is, since it has work of your own (\(plan["reason"].string)).")
         }
         switch plan["install"].string {
-        case "dmg": lines.append("Downloads Bridge-\(plan["latest"].string).dmg and replaces this app.")
-        case "build": lines.append("The app will be rebuilt.")
-        default: lines.append("The app is already up to date.")
+        case "dmg": lines.append("Downloads Bridge v\(plan["latest"].string) and replaces this app.")
+        case "build": lines.append("Rebuilds the app.")
+        default: break
         }
         if plan["restart"].bool {
             let mid = sessions.filter { running.contains($0.id) }.map { sessionTitle($0.id) }
             lines.append(mid.isEmpty
-                ? "The server will restart; no chat is mid-turn."
-                : "The server will restart once \(mid.count == 1 ? "this chat finishes its turn" : "these \(mid.count) chats finish their turns"): \(mid.joined(separator: ", ")). New turns wait for it.")
+                ? "Restarts the server; no chat is mid-turn."
+                : "Restarts the server once \(mid.count == 1 ? "this chat finishes its turn" : "these \(mid.count) chats finish their turns"): \(mid.joined(separator: ", ")). New messages wait for it, and nothing is lost.")
         } else if !plan["serverUp"].bool {
             lines.append("The server stays down.")
-        } else {
-            lines.append(serverStale.isEmpty ? "The server keeps running." : "The server keeps running; \(serverStale.joined(separator: " and ")) changed since it started, which a restart applies.")
         }
-        let newer = plan["newer"].bool
-        let info = (newer ? "You're on v\(AppModel.version). " : "You're on the latest release, v\(AppModel.version), but the server needs a restart. ") + lines.joined(separator: " ") + accessLine(plan)
-        if confirm(newer ? "Update to v\(plan["latest"].string)?" : "Restart Bridge's server?", info, button: newer ? "Update and relaunch" : "Restart and relaunch") { update(plan) }
+        return lines
+    }
+
+    /// What the update just did, said once the app it relaunched connects.
+    func sayUpdated() {
+        guard let done = UserDefaults.standard.string(forKey: "update.done") else { return }
+        UserDefaults.standard.removeObject(forKey: "update.done")
+        say(done)
+    }
+
+    /// The relaunched app's line: what the confirmed `plan` did.
+    private func updatedLine(_ plan: JSON) -> String {
+        var did: [String] = []
+        if plan["merge"].bool { did.append("brought its folder up to date") }
+        switch plan["install"].string {
+        case "dmg": did.append("installed v\(plan["latest"].string)")
+        case "build": did.append("rebuilt the app")
+        default: break
+        }
+        if plan["restart"].bool { did.append("restarted the server") }
+        let list = did.count > 1 ? did.dropLast().joined(separator: ", ") + " and " + did.last! : did.first ?? "checked everything"
+        return "Bridge is up to date: it \(list)"
     }
 
     /// Move the clone and the app to the release, restart the server if what
@@ -1220,7 +1241,10 @@ final class AppModel {
                     let step = String(line.dropFirst(5))
                     Task { @MainActor in
                         self.updateStep = ["updating": "Updating…", "downloading": "Downloading…", "building": "Building…", "waiting": "Waiting for chats…", "restarting": "Restarting…", "reopen": "Reopening…"][step] ?? "Updating…"
-                        if step == "reopen" { NSApp.terminate(nil) }
+                        if step == "reopen" {
+                            UserDefaults.standard.set(self.updatedLine(plan), forKey: "update.done")
+                            NSApp.terminate(nil)
+                        }
                     }
                 }
             }

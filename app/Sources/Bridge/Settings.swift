@@ -254,7 +254,6 @@ struct SettingsView: View {
 
     var content: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if model.restartOwed { RestartBanner().padding(.bottom, 24.z) }
             if !searching, Self.loads.contains(pane) { AgentRestartBanner() }
             if searching {
                 Text("Results for “\(query.v.trimmingCharacters(in: .whitespaces))”").font(T.ui(13)).foregroundStyle(T.text3).padding(.bottom, 20.z)
@@ -282,7 +281,6 @@ struct SettingsView: View {
     /// Rules, Skills and Docs: the whole page, below the title.
     var filled: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if model.restartOwed { RestartBanner().padding(.bottom, 24.z) }
             if Self.loads.contains(pane) { AgentRestartBanner() }
             title
             paneBody(pane).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -631,27 +629,6 @@ struct SaveBar: View {
                 await env.load()
             }
         }
-    }
-}
-
-/// What changed since the server started (`model.serverStale`), until a restart applies it.
-struct RestartBanner: View {
-    @Environment(AppModel.self) var model
-    var body: some View {
-        HStack(spacing: 12.z) {
-            Image(systemName: "arrow.triangle.2.circlepath").font(T.ui(13, .semibold)).foregroundStyle(T.orange)
-                .frame(width: 28.z, height: 28.z).background(Circle().fill(T.orange.opacity(0.14)))
-            VStack(alignment: .leading, spacing: 2.z) {
-                Text("Restart the server to apply your changes").font(T.ui(13, .medium)).foregroundStyle(T.text)
-                Text("\(model.serverStale.joined(separator: " and ")) changed. Current turns finish first. New turns wait.").font(T.ui(11)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer()
-            Button("Later") { withAnimation(M.snappy) { model.restartLater = model.serverStale } }.buttonStyle(LButton())
-            Button("Restart") { Task { await model.restartServer() } }.buttonStyle(LButton(.primary))
-        }
-        .padding(14.z)
-        .warningBox()
-        .transition(.opacity)
     }
 }
 
