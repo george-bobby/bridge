@@ -311,6 +311,8 @@ struct ComposePage: View {
     @StateObject private var modelId = Box("")
     @StateObject private var adaptiveMode = Box("")
     @StateObject private var effort = Box("")
+    /// You picked the thinking yourself; else Bridge picks it from the task.
+    @StateObject private var effortPicked = Box(false)
     @StateObject private var fast = Box(false)
     @StateObject private var window = Box("")
     @StateObject private var mode = Box("bypassPermissions")
@@ -370,7 +372,8 @@ struct ComposePage: View {
             let d = model.config["followup"]
             agentPicked.v = false
             projectAgent()
-            effort.v = d["effort"].string
+            effort.v = ""
+            effortPicked.v = false
             fast.v = d["fast"].bool
             window.v = d["window"].string
             mode.v = d["permissionMode"].nonEmpty ?? "bypassPermissions"
@@ -519,7 +522,7 @@ struct ComposePage: View {
             adaptiveMode.v = ""
             agentPicked.v = true
         }
-        if let e = o["effort"] as? String { effort.v = e }
+        if let e = o["effort"] as? String { effort.v = e; effortPicked.v = true }
         if let f = o["fast"] as? Bool { fast.v = f }
         if let w = o["window"] as? String { window.v = w }
         if let m = (o["model"] ?? o["agentModel"]) as? String { modelId.v = m }
@@ -538,7 +541,8 @@ struct ComposePage: View {
         let isClaude = agent.v == "claude"
         var opts: [String: Any] = ["permissionMode": mode.v, "window": window.v]
         if adaptiveMode.v.isEmpty || agentPicked.v {
-            opts.merge(["agent": agent.v, "effort": effort.v, "fast": fast.v]) { $1 }
+            opts.merge(["agent": agent.v, "fast": fast.v]) { $1 }
+            if effortPicked.v { opts["effort"] = effort.v }
             opts[isClaude ? "model" : "agentModel"] = modelId.v
             if isClaude && modelId.v.isEmpty { opts.removeValue(forKey: "model") }
         }

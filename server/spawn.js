@@ -21,17 +21,22 @@ const naming = require("./naming");
 const harness = () => require("./harness");
 const now = () => Math.floor(Date.now() / 1000);
 
-/** A new worker's concrete agent, model and adaptive effort, pinned: changing
- * the project later moves new workers, never one mid-task. */
-function pinWorker(run, { text = "", mode = "", adapt = true } = {}) {
+/** A new worker's concrete agent, model and effort, pinned: changing the
+ * project later moves new workers, never one mid-task. An adaptive project
+ * role picks the agent and model unless the start names any tuning (`model`
+ * too); the effort is picked from the task unless it names one. `later`: only
+ * what was named, the rest once the brief is in (a Linear start's lookup). */
+function pinWorker(run, { text = "", mode = "", model = "", later = false } = {}) {
   const on = store.jobOpts(store.readConfig(), run, { fresh: true });
   const own = store.sanitizeJobOpts(run.opts);
-  const tuned = ["agent", "model", "agentModel", "effort", "fast"].some((key) => own[key] !== undefined);
-  const chosen = adapt && !tuned ? adaptive.choose(run, text, { permissionMode: mode || own.permissionMode || on.permissionMode, fallback: on }) : null;
-  if (chosen) return { opts: adaptive.opts(chosen, own), adaptive: chosen };
   const agent = on.agent || "claude";
   const key = agent === "claude" ? "model" : "agentModel";
-  return { opts: { agent, [key]: on[key] || "" }, adaptive: null };
+  const fixed = { agent, [key]: model || on[key] || "" };
+  const tuned = !!model || ["agent", "model", "agentModel", "effort", "fast"].some((k) => own[k] !== undefined);
+  if (later) return { opts: tuned ? fixed : {}, adaptive: null };
+  const permissionMode = mode || own.permissionMode || on.permissionMode;
+  const chosen = (!tuned && adaptive.choose(run, text, { permissionMode, fallback: on })) || (own.effort === undefined ? adaptive.effort(text, { permissionMode, agent, model: fixed[key] }) : null);
+  return chosen ? { opts: adaptive.opts(chosen, own), adaptive: chosen } : { opts: fixed, adaptive: null };
 }
 
 /**
@@ -94,9 +99,8 @@ async function spawnTask({ repo, title, brief, branch, unique = false, base = ""
   const own = store.sanitizeJobOpts(opts);
   // A non-blocking Linear start gets the issue after this function returns.
   // Delay adaptation until that description has replaced the URL-only brief.
-  const tuned = ["agent", "model", "agentModel", "effort", "fast"].some((key) => own[key] !== undefined);
-  const delayedAdaptive = !!resolve && !wait && !model && !tuned;
-  const pinned = delayedAdaptive ? { opts: {}, adaptive: null } : pinWorker({ opts: { ...own, workdir: repoPath } }, { text, mode, adapt: !model });
+  const delayedAdaptive = !!resolve && !wait && own.effort === undefined;
+  const pinned = pinWorker({ opts: { ...own, workdir: repoPath } }, { text, mode, model, later: delayedAdaptive });
   const pin = pinned.opts;
   const key = pin.agent === "claude" ? "model" : "agentModel";
   const asked = String(model || own[key] || "").trim();
@@ -179,7 +183,7 @@ async function spawnTask({ repo, title, brief, branch, unique = false, base = ""
     if (r) {
       if (delayedAdaptive) {
         const current = store.sanitizeJobOpts(r.opts);
-        const repinned = pinWorker({ ...r, opts: { ...current, workdir: made.worktree } }, { text, mode, adapt: !model });
+        const repinned = pinWorker({ ...r, opts: { ...current, workdir: made.worktree } }, { text, mode, model });
         r.opts = { ...current, ...repinned.opts, workdir: made.worktree };
         const modeRun = { ...r, opts: { ...r.opts } };
         delete modeRun.opts.permissionMode;

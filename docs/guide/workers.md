@@ -7,7 +7,7 @@ A worker is an agent session doing one task. It runs in the background, normally
 Press `⌘N` (or New task in the sidebar), pick the project and describe what you want. In the text, `@` adds a file, `#` adds another session's context and `/` picks a skill or command (in a Devin chat, Devin's own, such as `/context` and `/goal`); paste or attach screenshots and files. Then choose:
 
 - **Plan with the orchestrator**: it writes the brief, picks the agent and starts the worker.
-- **Start it now**: a worker starts on your text right away. Choose where it works (a new worktree off a base branch, fetched fresh from origin when it has it, named if you like; an existing worktree; or the local checkout, which edits your main checkout), and its agent, model, thinking and permissions.
+- **Start it now**: a worker starts on your text right away. Choose where it works (a new worktree off a base branch, fetched fresh from origin when it has it, named if you like; an existing worktree; or the local checkout, which edits your main checkout), and its agent, model, thinking and permissions. Thinking left on Auto is picked from the task and the agent's plan usage.
 
 Paste a Slack thread or Linear issue link instead, alone or with instructions before or after it, and one card naming it takes the place of the two choices. Start starts a worker on it right away, with the agent and permissions you pick: it reads the thread or issue, works it the way its project does and reports back, with your instructions in its brief.
 
