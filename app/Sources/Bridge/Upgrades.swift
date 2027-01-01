@@ -261,7 +261,7 @@ struct AutoUpdateRow: View {
     @Environment(AppModel.self) var model
 
     var body: some View {
-        SRow(title: "Update automatically", detail: "Updates idle agents. npm releases wait a week.") {
+        SRow(title: "Update automatically", detail: "Updates idle agents; npm releases wait a week") {
             SToggle(on: Binding(get: { model.config["harness"]["agentUpdates"].isNull || model.config["harness"]["agentUpdates"].bool }, set: { v in Task { await model.saveConfig(["harness": ["agentUpdates": v]]) } }))
         }
     }

@@ -230,7 +230,7 @@ struct LoginState: View {
                 Button("Install") { model.installCLI(kind) }.buttonStyle(LButton(.primary)).padding(.top, 6.z)
             }
         } else if f["logins"].array.count > 1 {
-            EmptyState(icon: kind.icon, title: "Signed out", detail: "Each login runs in a terminal.") { logins(f) }
+            EmptyState(icon: kind.icon, title: "Signed out", detail: "Each login runs in a terminal") { logins(f) }
         } else {
             let l = kind == .aws && !f["logins"].array.isEmpty ? model.awsLogin(f["profiles"].array.first { $0["loginCommand"] == f["logins"].array[0]["loginCommand"] } ?? .null) : model.cliLogin(kind)
             EmptyState(icon: kind.icon, title: "Signed out", detail: l.login.isEmpty ? f["reason"].string : "") {
@@ -278,7 +278,7 @@ extension SourceSettings {
     }
 
     var aws: some View {
-        cliGroup(.aws, "What's running and alarming, read-only, for each profile in your ~/.aws/config on its own aws CLI login") {
+        cliGroup(.aws, "What's running and alarming in each ~/.aws/config profile, read-only") {
             AWSRegionsRow()
         }
     }

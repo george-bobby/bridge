@@ -64,7 +64,7 @@ struct MCPRolesSection: View {
     ]
 
     var body: some View {
-        SSection(title: "MCP servers in Bridge sessions", detail: "Their tool names go with every call. Claude sessions, from their next turn") {
+        SSection(title: "MCP servers in Bridge sessions", detail: "Their tool names go with every call; Claude sessions apply a change next turn") {
             ForEach(Self.roles, id: \.id) { r in
                 if Prefs.hit(q, "mcp servers tools tokens bridge sessions orchestrator workers", r.title, r.detail) { row(r) }
             }

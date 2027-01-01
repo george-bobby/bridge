@@ -681,7 +681,7 @@ struct GeneralSettings: View {
 
     @ViewBuilder var help: some View {
         if Prefs.hit(q, Self.walkthroughWords) {
-            SRow(title: "Walkthroughs", detail: "Each page offers a tour on first visit.") {
+            SRow(title: "Walkthroughs", detail: "Each page offers a tour on first visit") {
                 Button("Restart walkthroughs") {
                     Walkthrough.shared.restart()
                     model.say("Each page shows its walkthrough again the next time you open it")
@@ -713,7 +713,7 @@ struct GeneralSettings: View {
 
     @ViewBuilder var chats: some View {
         if Prefs.hit(q, Self.hideWords) {
-            SRow(title: "Hide Done chats", detail: "Hidden in the sidebar. Still in Sessions and ⌘K.") {
+            SRow(title: "Hide Done chats", detail: "Hidden in the sidebar, still in Sessions and ⌘K") {
                 SToggle(on: Binding(get: { model.hideDone }, set: { v in withAnimation(M.snappy) { model.hideDone = v } }))
             }
         }
@@ -725,13 +725,13 @@ struct GeneralSettings: View {
     @ViewBuilder var archiving: some View {
         let h = model.config["harness"]
         let days = h["autoArchiveDays"].int
-        SRow(title: "Auto-archive Done chats", detail: "After inactivity. Skips running, pinned or restored chats and open PRs.") {
+        SRow(title: "Auto-archive Done chats", detail: "After inactivity, except running, pinned or restored chats and open PRs") {
             SSelect(value: String(days), choices: Self.archiveChoices(days)) { v in
                 if let n = Int(v), n != days { Task { await model.saveConfig(["harness": ["autoArchiveDays": n]]) } }
             }
         }
         if days > 0, Prefs.hit(q, Self.cleanupWords) {
-            SRow(title: "Remove their worktrees when safe", detail: "Only idle, clean, pushed worktrees Bridge created, with all PRs merged and no ignored files of their own. Keeps branches and chats.") {
+            SRow(title: "Remove their worktrees when safe", detail: "Idle, clean, pushed worktrees Bridge made, once their PRs merge; keeps branches and chats") {
                 SToggle(on: model.harnessFlag("autoArchiveCleanup"))
             }
         }
@@ -740,12 +740,12 @@ struct GeneralSettings: View {
     @ViewBuilder var reading: some View {
         @Bindable var m = model
         if Prefs.hit(q, "jump latest message send scroll end follow chats transcript") {
-            SRow(title: "Jump to the latest message when I send", detail: "Turn off to keep your place.") {
+            SRow(title: "Jump to the latest message when I send", detail: "Turn off to keep your place") {
                 SToggle(on: $m.jumpOnSend)
             }
         }
         if Prefs.hit(q, Self.toolWords) {
-            SRow(title: "Show tool calls in full", detail: "Turn off to group consecutive calls.") {
+            SRow(title: "Show tool calls in full", detail: "Turn off to group consecutive calls") {
                 SToggle(on: $m.toolsInFull)
             }
         }
@@ -754,7 +754,7 @@ struct GeneralSettings: View {
     static let suggestWords = "prompt suggestions suggest next prompt autocomplete faded ghost text tab composer predict"
 
     @ViewBuilder var suggestions: some View {
-        SRow(title: "Prompt suggestions", detail: "Tab accepts the agent’s suggestion. Uses plan quota.") {
+        SRow(title: "Prompt suggestions", detail: "Tab accepts the agent’s suggestion; uses plan quota") {
             SToggle(on: model.harnessFlag("suggest"))
         }
     }
@@ -772,7 +772,7 @@ struct GeneralSettings: View {
     @ViewBuilder var mac: some View {
         @Bindable var m = model
         if Prefs.hit(q, "keep mac awake sleep idle caffeinate power") {
-            SRow(title: "Keep the Mac awake", detail: "The display stays on while a turn is running.") {
+            SRow(title: "Keep the Mac awake", detail: "The display stays on while a turn is running") {
                 SToggle(on: $m.keepAwake)
             }
         }
@@ -818,7 +818,7 @@ struct ArtifactTeamRow: View {
     var body: some View {
         let info = model.shareTargets[""] ?? .null, team = info["vercel"]["team"].string
         let name = info["vercel"]["teams"].array.first { $0["slug"].string == team }?["name"].string ?? team
-        SRow(title: "Share artifacts to", detail: "The Vercel team Share starts on for an artifact not shared yet; anyone with a shared link can open it") {
+        SRow(title: "Share artifacts to", detail: "Where a new share goes; anyone with its link can open it") {
             Menu {
                 ForEach(info["vercel"]["teams"].array, id: \.self) { t in
                     Button { pick(t["slug"].string) } label: { if t["slug"].string == team { Label(t["name"].string, systemImage: "checkmark") } else { Text(t["name"].string) } }
@@ -960,7 +960,7 @@ struct DefaultsSettings: View {
     var agent: AgentKind { AgentKind.of(model.config["followup"]["agent"].nonEmpty ?? "claude") }
 
     var body: some View {
-        SSection(title: "New sessions start with", detail: "Override these defaults in Projects.") {
+        SSection(title: "New sessions start with", detail: "Each project can override these") {
             if Prefs.hit(q, "default agent new sessions") {
                 SRow(title: "Agent") {
                     SSelect(value: agent.rawValue, choices: AgentKind.allCases.map { ($0.rawValue, $0.label) }) { save(["agent": $0]) }
@@ -1024,10 +1024,10 @@ struct SourceHeader: View {
                 .overlay(RoundedRectangle(cornerRadius: 9.z, style: .continuous).stroke(T.line, lineWidth: connected ? 0 : 1))
             VStack(alignment: .leading, spacing: 2.z) {
                 HStack(spacing: 8.z) {
-                    Text(title).font(T.ui(15, .semibold)).foregroundStyle(T.text)
+                    Text(title).font(T.ui(13, .semibold)).foregroundStyle(T.text)
                     StatusChip(on: connected, onText: status.isEmpty ? "Connected" : status, offText: offText)
                 }
-                Text(detail).font(T.ui(12)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true)
+                Text(detail).font(T.ui(11)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 12.z)
             HStack(spacing: 8.z) {
@@ -1099,7 +1099,7 @@ struct SourceSettings: View {
         guard let active = githubLogin else { return "Log in runs gh auth login in a terminal" }
         let n = model.githubAccounts.count
         let reads = model.pulls["login"].string.isEmpty && n > 1 ? (n == 2 ? "both gh accounts" : "all \(n) gh accounts") : "@\(model.pulls["login"].nonEmpty ?? active)"
-        return "Bridge reads PRs as \(reads); chats open them as @\(active) unless their project picks an account."
+        return "Bridge reads PRs as \(reads); chats open them as @\(active) unless their project picks an account"
     }
 
     var github: some View {
@@ -1124,7 +1124,7 @@ struct SourceSettings: View {
     @ViewBuilder var defaultAccount: some View {
         let pick = model.config["harness"]["githubAccount"].string
         if model.githubAccounts.count > 1 || !pick.isEmpty {
-            SRow(title: "Default account", detail: "Which of gh's accounts the GitHub page reads; its header can switch for a session") {
+            SRow(title: "Default account", detail: "The account the GitHub page reads; its header can switch it") {
                 SSelect(value: pick, choices: accountChoices(pick)) { v in
                     Task { await model.setDefaultGithubAccount(v) }
                 }
@@ -1204,8 +1204,8 @@ struct GranolaMine: View {
         let notes = model.granola["notes"].array
         let mine = notes.filter { $0["mine"].bool }.count
         SRow(title: "Only my notes", detail: me.isEmpty
-             ? "Hides notes others shared with you or posted to the workspace. Bridge matches note owners to git's user.email, which isn't set"
-             : "Hides notes others shared with you or posted to the workspace: \(mine) of the last \(notes.count) are yours (\(me))") {
+             ? "Hides notes others shared or posted; it needs git's user.email, which isn't set"
+             : "Hides notes others shared or posted: \(mine) of the last \(notes.count) are yours (\(me))") {
             SToggle(on: model.harnessFlag("granolaMine"))
         }
     }
