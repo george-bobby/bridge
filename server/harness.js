@@ -335,7 +335,7 @@ function relayOutcome(taskId, name, info) {
   const known = new Set(meta.lastRelayNotes || []);
   const quiet = name === "report" && meta.lastRelayFacts === facts && notes.every((n) => known.has(n)) && !(info.decisions || []).length && !(info.todos || []).length;
   tasks.writeMeta(taskId, { lastRelay: key, lastRelayFacts: facts, lastRelayNotes: notes });
-  if (!quiet) return send(orchestratorFor(taskId), relayText(taskId, name, info));
+  if (!quiet) return send(orchestratorFor(taskId), relayText(taskId, name, info), { key: `report:${taskId}`, routine: routine(name, info.parsed) });
   jobs.ride(orchestratorFor(taskId), relayText(taskId, name, info), `report:${taskId}`);
   tasks.appendEvent({ taskId, name: "relay-quiet", text: "a report with nothing new: no orchestrator turn of its own" });
   return true;
@@ -369,9 +369,9 @@ function relayKey(name, { status, text, parsed }) {
 }
 
 /** A turn in an orchestrator chat from Bridge, queued behind one already running; false when it couldn't go. */
-function send(orch, text) {
+function send(orch, text, { key = "", routine = false } = {}) {
   try {
-    jobs.startFollowup(orch, text, { config: store.readConfig(), role: "relay", label: "relay", queue: true });
+    jobs.startFollowup(orch, text, { config: store.readConfig(), role: "relay", label: "relay", queue: true, key, routine });
     return true;
   } catch (e) {
     tasks.appendEvent({ taskId: ORCH, name: "relay-failed", text: e.message });
@@ -1768,6 +1768,11 @@ function start() {
   // An orchestrator done with its turns but kept open for background work: what relay held for it is yours now.
   jobs.events.on("idle", (e) => e.role === "orchestrator" && release(e.runId));
   jobs.events.on("start", (e) => e.role !== "orchestrator" && e.kind !== "compact" && settleChatAsks(e.runId));
+  // A worker at work again reports again: its routine OUTCOME still queued for the orchestrator only rides along.
+  jobs.events.on("start", (e) => {
+    if (e.role === "orchestrator" || e.kind === "compact" || !covered(e.runId)) return;
+    if (jobs.quietQueued(orchestratorFor(e.runId), `report:${e.runId}`)) tasks.appendEvent({ taskId: e.runId, name: "relay-quiet", text: "its report was still queued when it started again: no orchestrator turn of its own" });
+  });
   // A live prompt relay took on its own (jobs.onAsk) goes in Activity.
   jobs.events.on("auto", (e) => {
     try {
