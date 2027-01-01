@@ -214,8 +214,11 @@ function mcpSettings(policy) {
  * ~/.claude/settings.json, and so a session the harness didn't start is never
  * affected by it. See server/policy.js for what the guard decides.
  */
+/** The guard hook's command line: Claude's bare, another agent's naming it (hooks/guard.js). */
+const guardCommand = (agent = "") => [process.execPath, path.join(ROOT, "hooks", "guard.js"), ...(agent ? [agent] : [])].map(shellQuote).join(" ");
+
 function sessionSettings(role, config, project = "", { fast = false, compact = 0 } = {}) {
-  const cmd = `${shellQuote(process.execPath)} ${shellQuote(path.join(ROOT, "hooks", "guard.js"))}`;
+  const cmd = guardCommand();
   // Fast mode: headless Claude turns it on only when the settings passed in ask for it.
   return JSON.stringify({ ...mcpSettings(mcpPolicy(role, config, project)), ...(compact ? { autoCompactWindow: compact } : {}), ...(fast ? { fastMode: true } : {}), hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: cmd, timeout: 10 }] }] } });
 }
@@ -501,6 +504,7 @@ module.exports = {
   modeLine,
   roleOf,
   mcpPolicy,
+  guardCommand,
   sessionSettings,
   fill,
   projectOf,

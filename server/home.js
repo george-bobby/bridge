@@ -98,4 +98,49 @@ function claudeImport(name, begin, end, body) {
   upsertBlock(path.join(claudeDir(), "CLAUDE.md"), begin, end, body && `@${name}`);
 }
 
-module.exports = { home, claudeDir, codexDir, sh, ownsHome, putFile, upsertBlock, claudeImport };
+/**
+ * The guard (hooks/guard.js) as a hook in the files Cursor and Devin read
+ * them from, ~/.cursor/hooks.json and ~/.config/devin/config.json: neither
+ * takes one per session. It speaks only in a session Bridge started
+ * (BRIDGE_GUARD), so your own sessions run as before. An entry of an older
+ * checkout's is replaced; one that can't be read as JSON is left alone, as is
+ * an agent that isn't installed (no folder). Codex takes its guard per process
+ * (agents.js). Returns what it changed, a line each.
+ */
+function guardHooks() {
+  const cmd = (agent) => `${JSON.stringify(process.execPath)} ${JSON.stringify(path.join(REPO, "hooks", "guard.js"))} ${agent}`;
+  const ours = (c) => /hooks[/\\]guard\.js"? (cursor|devin)$/.test(String(c || ""));
+  const out = [];
+  const edit = (dir, name, fn) => {
+    const file = path.join(dir, name);
+    if (!fs.existsSync(dir)) return;
+    let j;
+    try {
+      const text = read(file);
+      j = text == null ? {} : JSON.parse(text);
+    } catch {
+      return;
+    }
+    if (!j || typeof j !== "object" || Array.isArray(j)) return;
+    const before = JSON.stringify(j);
+    fn(j);
+    if (JSON.stringify(j) === before) return;
+    writeAtomic(file, JSON.stringify(j, null, 2) + "\n");
+    out.push(`Bridge: the guard hook in ${file.replace(home(), "~")}`);
+  };
+  edit(path.join(home(), ".cursor"), "hooks.json", (j) => {
+    j.version = j.version || 1;
+    j.hooks = j.hooks && typeof j.hooks === "object" ? j.hooks : {};
+    const list = Array.isArray(j.hooks.preToolUse) ? j.hooks.preToolUse : [];
+    j.hooks.preToolUse = [...list.filter((h) => !ours(h && h.command)), { command: cmd("cursor") }];
+  });
+  edit(path.join(home(), ".config", "devin"), "config.json", (j) => {
+    j.hooks = j.hooks && typeof j.hooks === "object" ? j.hooks : {};
+    const list = Array.isArray(j.hooks.PreToolUse) ? j.hooks.PreToolUse : [];
+    const kept = list.filter((g) => !(g && Array.isArray(g.hooks) && g.hooks.some((h) => ours(h && h.command))));
+    j.hooks.PreToolUse = [...kept, { matcher: "", hooks: [{ type: "command", command: cmd("devin"), timeout: 10 }] }];
+  });
+  return out;
+}
+
+module.exports = { home, claudeDir, codexDir, sh, ownsHome, putFile, upsertBlock, claudeImport, guardHooks };

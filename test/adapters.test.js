@@ -27,10 +27,12 @@ test("a Codex chat streams over its app server, and its next turn resumes the th
   assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "one more" })).ok, true);
   await waitFor(() => argvOf(t.taskId).length === 2, 10000, "the next turn");
   await waitFor(idle(t.taskId), 10000, "idle");
-  assert.deepEqual(argvOf(t.taskId), [["app-server"], ["app-server"]]);
+  // Each process takes Bridge's guard as a hook of its own (hooks/guard.js codex).
+  assert.deepEqual(argvOf(t.taskId).map((a) => a.slice(0, 2)), [["app-server", "-c"], ["app-server", "-c"]]);
+  for (const a of argvOf(t.taskId)) assert.match(a[2], /^hooks\.PreToolUse=\[.*hooks\/guard\.js codex",timeout=10}\]}\]$/);
   const thread = `th-${stubLines(t.taskId)[0].pid}`;
   const calls = stubLines(t.taskId).filter((l) => l.rpc);
-  assert.deepEqual(calls.map((l) => [l.rpc, l.params.threadId || ""]), [["thread/start", ""], ["turn/start", thread], ["thread/resume", thread], ["turn/start", thread]]);
+  assert.deepEqual(calls.map((l) => [l.rpc, l.params.threadId || ""]), [["hooks/list", ""], ["thread/start", ""], ["turn/start", thread], ["hooks/list", ""], ["thread/resume", thread], ["turn/start", thread]], "the guard's trust looked up before each thread opens");
   for (const c of calls.filter((l) => l.rpc === "turn/start")) {
     assert.equal(c.params.sandboxPolicy.type, "workspaceWrite");
     assert.ok(c.params.sandboxPolicy.writableRoots.includes(path.join(DATA, "tasks", t.taskId)), "its report's folder is writable in the sandbox");

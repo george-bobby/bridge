@@ -31,12 +31,13 @@ const NAMES = Object.keys(AGENTS);
  *  run long, and a long argv is fragile); Codex and Devin (`rpc`) run a
  *  protocol server on stdio, and the session, its permissions, model and the
  *  prompt go over it (`appServer`, `acp`). `model` and `window` come from `tune`. */
-function command(agent, { workdir, sessionId, permissionMode, model, window = 0 }) {
+function command(agent, { workdir, sessionId, permissionMode, model, window = 0, guard = "" }) {
   const full = permissionMode === "bypassPermissions";
   const bin = AGENTS[agent].bin();
   // Codex's app server streams each message as it is written; `exec --json`
   // only hands one over whole. Its window is a config value of the process.
-  if (agent === "codex") return { bin, args: ["app-server", ...(window ? ["-c", `model_context_window=${window}`] : [])], rpc: true };
+  // Its guard hook is a session flag of the process (trusted over the protocol, `appServer`).
+  if (agent === "codex") return { bin, args: ["app-server", ...(window ? ["-c", `model_context_window=${window}`] : []), ...(guard ? ["-c", codexGuard(guard)] : [])], rpc: true };
   if (agent === "cursor") {
     // --approve-mcps: headless, an unapproved server is silently skipped, so
     // the servers enabled in Settings › Servers would never load. Not when
@@ -58,6 +59,9 @@ function command(agent, { workdir, sessionId, permissionMode, model, window = 0 
   if (agent === "devin") return { bin, args: ["acp", "--process-model", "in-process", ...(model ? ["--model", model] : [])], rpc: true };
   throw new Error(`unknown agent: ${agent}`);
 }
+
+/** Bridge's guard as a Codex PreToolUse hook, a `-c` override (TOML: a JSON string is a basic string). */
+const codexGuard = (cmd) => `hooks.PreToolUse=[{matcher="*",hooks=[{type="command",command=${JSON.stringify(cmd)},timeout=10}]}]`;
 
 /* ------------------------------------------------------------ adapters */
 
@@ -472,7 +476,7 @@ const canUse = (id, tool, input, { toolUseId = "", reason = "", user = false } =
  * in the same process and reply: a further turn in the mode it was approved
  * into, out of plan mode, with Codex's own "Implement the plan.".
  */
-function appServer({ send, workdir = "", sessionId = "", permissionMode = "", model = "", effort = "", tier = "", memoryDir = "", taskDir = "", compact = false }) {
+function appServer({ send, workdir = "", sessionId = "", permissionMode = "", model = "", effort = "", tier = "", memoryDir = "", taskDir = "", compact = false, guard = "" }) {
   let started = Date.now();
   let mode = permissionMode;
   const rpc = client(send);
@@ -796,18 +800,31 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
       rpc.request("initialize", { clientInfo: { name: "bridge", title: "Bridge", version: "1" }, capabilities: { experimentalApi: true, requestAttestation: false } }, (r, e) => {
         if (e) return fail(e);
         send({ jsonrpc: "2.0", method: "initialized" });
+        // Codex runs a hook only once it's trusted, by its hash: the guard is trusted as
+        // Codex's own /hooks would (hooks.state in config.toml), then the thread opens.
+        // A guard Codex doesn't list or won't trust leaves the session as it would be without one.
+        const trusted = (then) => {
+          if (!guard) return then();
+          return rpc.request("hooks/list", { cwds: [workdir] }, (l) => {
+            const h = ((l.data || [])[0] || { hooks: [] }).hooks.find((x) => x.source === "sessionFlags" && x.eventName === "preToolUse" && x.command === guard);
+            if (!h || h.trustStatus === "trusted" || !h.currentHash) return then();
+            return rpc.request("config/batchWrite", { edits: [{ keyPath: `hooks.state.${JSON.stringify(h.key)}`, value: { trusted_hash: h.currentHash, enabled: true }, mergeStrategy: "upsert" }], reloadUserConfig: true }, () => then());
+          });
+        };
         const opened = (r2) => {
           threadModel = r2.model || threadModel;
           threadEffort = r2.reasoningEffort || threadEffort;
           planMode = ((r2.collaborationMode || {}).mode || "") === "plan";
         };
-        if (thread) return rpc.request("thread/resume", { threadId: thread, cwd: workdir, excludeTurns: true }, (r2, e2) => (e2 ? fail(e2) : (opened(r2), go())));
-        const { approvalPolicy, approvalsReviewer } = codexAccess(mode);
-        return rpc.request("thread/start", { cwd: workdir, approvalPolicy, ...(approvalsReviewer ? { approvalsReviewer } : {}), ...(model ? { model } : {}) }, (r2, e2) => {
-          if (e2) return fail(e2);
-          thread = (r2.thread || {}).id || "";
-          opened(r2);
-          return go();
+        return trusted(() => {
+          if (thread) return rpc.request("thread/resume", { threadId: thread, cwd: workdir, excludeTurns: true }, (r2, e2) => (e2 ? fail(e2) : (opened(r2), go())));
+          const { approvalPolicy, approvalsReviewer } = codexAccess(mode);
+          return rpc.request("thread/start", { cwd: workdir, approvalPolicy, ...(approvalsReviewer ? { approvalsReviewer } : {}), ...(model ? { model } : {}) }, (r2, e2) => {
+            if (e2) return fail(e2);
+            thread = (r2.thread || {}).id || "";
+            opened(r2);
+            return go();
+          });
         });
       });
     },

@@ -9,7 +9,7 @@ const fs = require("fs");
 const path = require("path");
 
 const PORT = 20600 + Math.floor(Math.random() * 198);
-const { DATA, api, waitFor, statusIs, idle, spawnTask, stubLines, argvOf, anthropicChecks, down, up, eventsOf, worker, replies, ticks } = require("./rig")(PORT, { tick: 100 });
+const { DATA, api, waitFor, statusIs, idle, spawnTask, stubLines, argvOf, down, up, eventsOf, worker, replies, ticks } = require("./rig")(PORT, { tick: 100 });
 
 test("a turn Devin fails shows its words, gets no nudge, and runs again on its own once Devin answers", async (t0) => {
   t0.after(up);
@@ -145,9 +145,12 @@ test("clearing an orchestrator chat that waits on a retry drops the retry: a mes
   await waitFor(idle("orchestrator"), 5000, "idle");
   assert.equal((await api("POST", "/api/runs/orchestrator/clear")).ok, true);
   // Claude still down: nothing is left checking whether it's back, to file its failure into the cleared chat.
-  const checks = anthropicChecks();
+  // Judged by the chat's own retry, not by every check the server makes: another chat's can fall in this window.
+  const waiting = async () => (await api("GET", "/api/state")).watches.retry.filter((w) => w.runId === "orchestrator");
+  assert.deepEqual(await waiting(), [], "no retry left waiting");
   await ticks(7); // a retry left would have checked at 1, 3 and 7 ticks
-  assert.equal(anthropicChecks(), checks, "no retry left waiting");
+  assert.deepEqual(await waiting(), []);
+  assert.ok(!(await api("GET", "/api/runs/orchestrator")).run.messages.some((m) => m.phase === "outcome" && /still fails/.test(m.text || "")), "nothing filed into the cleared chat");
   up();
   assert.notEqual((await api("POST", "/api/runs/orchestrator/followup", { text: "fresh start" })).queued, true, "nothing to wait for");
   await waitFor(async () => (await replies("orchestrator")).at(-1).state === "done" && (await idle("orchestrator")()), 15000, "answered");

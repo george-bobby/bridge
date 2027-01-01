@@ -1687,7 +1687,11 @@ server.listen(PORT, "127.0.0.1", () => {
   setTimeout(() => refreshIdentity(), 1500);
   memory.connect();
   // An RTK Cursor hook from before Bridge wrapped it asks about every command headless Cursor runs.
-  if (require("./home").ownsHome()) require("./tokens").rtkCursorFix();
+  if (require("./home").ownsHome()) {
+    require("./tokens").rtkCursorFix();
+    // Cursor and Devin read hooks only from their files: the guard goes there.
+    require("./home").guardHooks();
+  }
   require("./paseo").boot();
   require("./mobile").boot();
   const config = store.readConfig();
