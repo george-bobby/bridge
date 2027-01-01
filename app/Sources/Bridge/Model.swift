@@ -1079,7 +1079,6 @@ final class AppModel {
         say("Restart called off: waiting messages go now")
     }
 
-
     /// Checking GitHub for a release, then running scripts/update.sh.
     var updateChecking = false
     var updating = false
@@ -1165,6 +1164,8 @@ final class AppModel {
             lines.append("Brings Bridge's folder up to date (\(n == 1 ? "1 new change" : "\(n) new changes")).")
         } else if plan["behind"].int > 0, !plan["reason"].string.isEmpty {
             lines.append("Leaves Bridge's folder as it is, since it has work of your own (\(plan["reason"].string)).")
+        } else if plan["reason"].string.hasPrefix("git fetch") {
+            lines.append("Couldn't look for new changes to Bridge's folder: \(plan["reason"].string).")
         }
         switch plan["install"].string {
         case "dmg": lines.append("Downloads Bridge v\(plan["latest"].string) and replaces this app.")
