@@ -217,18 +217,22 @@ function mcpSettings(policy) {
 
 /**
  * A session's inline settings for `--settings`: its role's MCP servers, where
- * a chat on its standard window compacts (`compact`, agents.tune), fast mode
- * and the guard hook. Loaded per session so it never touches
+ * a chat on its standard window compacts (`compact`, agents.tune), fast mode,
+ * the guard hook and, for a `workdir` in the worktrees folder, the instruction
+ * files of the checkout holding it (projects.js). Loaded per session so it never touches
  * ~/.claude/settings.json, and so a session the harness didn't start is never
  * affected by it. See server/policy.js for what the guard decides.
  */
 /** The guard hook's command line: Claude's bare, another agent's naming it (hooks/guard.js). */
 const guardCommand = (agent = "") => [process.execPath, path.join(ROOT, "hooks", "guard.js"), ...(agent ? [agent] : [])].map(shellQuote).join(" ");
 
-function sessionSettings(role, config, project = "", { fast = false, compact = 0 } = {}) {
+function sessionSettings(role, config, project = "", { fast = false, compact = 0, workdir = "" } = {}) {
   const cmd = guardCommand();
+  const holder = path.dirname(WORKTREES);
+  const nested = !!workdir && path.resolve(workdir).startsWith(WORKTREES + path.sep);
+  const excludes = nested ? { claudeMdExcludes: ["AGENTS.md", "CLAUDE.md"].map((f) => path.join(holder, f)) } : {};
   // Fast mode: headless Claude turns it on only when the settings passed in ask for it.
-  return JSON.stringify({ ...mcpSettings(mcpPolicy(role, config, project)), ...(compact ? { autoCompactWindow: compact } : {}), ...(fast ? { fastMode: true } : {}), hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: cmd, timeout: 10 }] }] } });
+  return JSON.stringify({ ...mcpSettings(mcpPolicy(role, config, project)), ...(compact ? { autoCompactWindow: compact } : {}), ...(fast ? { fastMode: true } : {}), ...excludes, hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: cmd, timeout: 10 }] }] } });
 }
 
 function fill(text, values) {
@@ -479,7 +483,8 @@ function terminalCommand(run, config) {
     return { workdir, resumed: !!id || agent === "devin", command: `cd ${shellQuote(workdir)} && ${argv.map(shellQuote).join(" ")}` };
   }
   const tuned = claudeTune(opts);
-  const argv = ["claude", "--model", tuned.model, "--settings", sessionSettings(roleOf(run), config, projectOf(run), { fast: tuned.fast, compact: tuned.compact })];
+  const workdir = sessionWorkdir(run);
+  const argv = ["claude", "--model", tuned.model, "--settings", sessionSettings(roleOf(run), config, projectOf(run), { fast: tuned.fast, compact: tuned.compact, workdir })];
   if (tuned.effort) argv.push("--effort", tuned.effort);
   // No session yet means no job has ever run here — open a fresh one in the
   // right repo rather than failing on a `--resume` of nothing. A retry or
@@ -487,7 +492,6 @@ function terminalCommand(run, config) {
   const sid = run.resumeAt ? "" : run.sessionId;
   if (sid) argv.push("--resume", sid);
 
-  const workdir = sessionWorkdir(run);
   // What the guard tells this task's own report from the rest of the data folder by.
   const vars = `BRIDGE_TASK_ID=${shellQuote(run.runId)} BRIDGE_DATA_DIR=${shellQuote(env.dataDir)}`;
   return {

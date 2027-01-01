@@ -532,6 +532,9 @@ function lsof(args) {
 // Runtimes a dev server runs under; claude, editors and chat apps listen too.
 const DEV_SERVER = /^(node|bun|deno|python[\d.]*|Python|ruby|java|uvicorn|gunicorn|next-server.*|vite|php|rails|beam\.smp|dotnet|air|hugo)$/i;
 
+/** Bridge's own processes run in its checkout; the worktrees folder inside it is anyone's. */
+const bridgeOwn = (cwd) => (cwd === ROOT || cwd.startsWith(ROOT + path.sep)) && !cwd.startsWith(require("./projects").WORKTREES + path.sep);
+
 /** Every TCP port your processes listen on, with the folder each process runs
  *  in, so the app can tie a dev server to the worktree it was started from. */
 async function loadPorts() {
@@ -558,7 +561,7 @@ async function loadPorts() {
     else if (line[0] === "n" && byPid.has(pid)) byPid.get(pid).cwd = line.slice(1);
   }
   const servers = [...byPid.values()]
-    .filter((e) => DEV_SERVER.test(e.command) && e.cwd && e.cwd.startsWith(require("os").homedir() + "/") && e.cwd !== ROOT && !e.cwd.startsWith(ROOT + path.sep))
+    .filter((e) => DEV_SERVER.test(e.command) && e.cwd && e.cwd.startsWith(require("os").homedir() + "/") && !bridgeOwn(e.cwd))
     .map((e) => ({ pid: e.pid, command: e.command, cwd: e.cwd, ports: [...e.ports].sort((a, b) => a - b) }));
   return { servers, at: Date.now() };
 }

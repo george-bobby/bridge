@@ -26,10 +26,14 @@ report.md, system.md}` and `data/tasks/{decisions.json, todos.json, events.log}`
 
 ## Defaults
 
-- **Worktrees**: `<bridge>-worktrees/<project>/<branch without its user/>`, one
-  folder beside Bridge's checkout, so Bridge keeps every checkout it made in one
-  place (not inside it: Claude Code and Cursor read every parent's AGENTS.md),
-  on branches named from the task or Linear issue (`-2`, `-3` when taken). Setup is the
+- **Worktrees**: `<bridge>/worktrees/<project>/<branch without its user/>`, one
+  git-ignored folder in Bridge's checkout, so Bridge keeps every checkout it made in one
+  place, on branches named from the task or Linear issue (`-2`, `-3` when taken).
+  Inside the checkout, its AGENTS.md is a parent of every worktree: Claude Code
+  reads a parent's AGENTS.md where no CLAUDE.md is found and Cursor reads every
+  one up to `/`, so Claude sessions there get `claudeMdExcludes` and the
+  checkout's .cursorignore names it; Codex stops at the worktree's `.git` and
+  Devin reads only its workspace. Setup is the
   worker's, following the repo's CLAUDE.md.
 - **Permissions**: Bypass permissions, where Bridge holds nothing back: the
   user found approvals on a full-access chat were friction, and wants the

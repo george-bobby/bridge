@@ -233,7 +233,7 @@ function launch(run, { prompt: ask, kind, config, label, sender }) {
   // The task folder (report.md) lives under data/, which tests move elsewhere.
   if (!env.dataDir.startsWith(ROOT + path.sep)) args.push("--add-dir", env.dataDir);
   // Every harness session gets the guard hook, its role's MCP servers and instructions.
-  args.push("--settings", sessionSettings(role, config, projectOf(run), { fast: tuned.fast, compact: tuned.compact }));
+  args.push("--settings", sessionSettings(role, config, projectOf(run), { fast: tuned.fast, compact: tuned.compact, workdir }));
   let sysFile = "";
   try {
     // By file rather than argv: the memory block can run to tens of KB, and on

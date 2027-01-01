@@ -30,7 +30,7 @@ test.before(async () => {
 
 test.after(() => {
   if (server) server.kill("SIGTERM"); // the exact PID this test started
-  for (const d of [tmp, `${tmp}-worktrees`]) fs.rmSync(d, { recursive: true, force: true });
+  fs.rmSync(tmp, { recursive: true, force: true });
 });
 
 const get = (p) => fetch(URL_ + p).then((r) => r.json());

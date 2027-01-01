@@ -63,7 +63,7 @@ test.before(async () => {
 });
 test.after(async () => {
   await stopServer(server);
-  for (const d of [tmp, `${tmp}-worktrees`]) fs.rmSync(d, { recursive: true, force: true });
+  fs.rmSync(tmp, { recursive: true, force: true });
 });
 
 test("a worker opens on its brief, no pipeline text; a plan-mode worker is told its mode", async () => {
@@ -124,7 +124,7 @@ test("a Slack thread run is an ordinary worker in its chat's project", async () 
   const meta = JSON.parse(fs.readFileSync(path.join(DATA, "tasks", r.runId, "meta.json"), "utf8"));
   assert.equal(meta.kind, "task");
   assert.equal(meta.repo, REPO);
-  assert.equal(path.dirname(meta.worktree), path.join(`${path.dirname(DATA)}-worktrees`, project.id), `worktree in Bridge's folder: ${meta.worktree}`);
+  assert.equal(path.dirname(meta.worktree), path.join(path.dirname(DATA), "worktrees", project.id), `worktree in Bridge's folder: ${meta.worktree}`);
   await waitFor(idle(r.runId), 15000, "worker idle");
   const run = (await api("GET", `/api/runs/${r.runId}`)).run;
   assert.equal(run.kind, "task");

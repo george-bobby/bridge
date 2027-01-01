@@ -13,6 +13,13 @@
 data/*
 !data/config.example.json
 
+# ─── Worktrees ───────────────────────────────────────────────────────────────
+# Every worktree Bridge makes, a folder per project (server/projects.js), and
+# the .cursorignore the server writes to keep this checkout's AGENTS.md out of
+# Cursor sessions in them.
+/worktrees/
+/.cursorignore
+
 # ─── Logs ────────────────────────────────────────────────────────────────────
 logs/
 *.log

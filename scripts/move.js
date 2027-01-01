@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /**
- * `node scripts/move.js [--apply]`: move the worktrees of the old layout
- * (`<repo>-worktrees/<name>` beside each project's checkout) into Bridge's
- * worktrees folder (`<bridge>-worktrees/<project id>/<name>`,
- * server/projects.js). Bridge's own old folder is that folder: its worktrees
- * go one level down, into `bridge/`, first, so none stands where another
- * project's folder goes.
+ * `node scripts/move.js [--apply]`: move the worktrees of the old layouts into
+ * Bridge's worktrees folder (`<bridge>/worktrees/<project id>/<name>`,
+ * server/projects.js): the folder beside Bridge's checkout
+ * (`<bridge>-worktrees/<project id>/<name>`) and the one beside each
+ * project's checkout (`<repo>-worktrees/<name>`, which for Bridge is that same
+ * folder, its project folders aside).
  * A dry run unless `--apply`; run it again at any time, it only does what's
- * left.
+ * left. It ends with the chats whose worktree moved, to tell each one.
  *
  * Each worktree moves with `git worktree move` (its uncommitted work and git's
  * metadata with it), then what points into it follows: task meta `worktree`,
@@ -19,10 +19,11 @@
  * server runs or holds a turn for a chat in it; one that isn't a linked
  * worktree of its project, is locked, has submodules or whose new folder is
  * taken is left where it is; one whose links broke when its main checkout
- * moved is mended with `git worktree repair` first. With every worktree gone, each old folder but
- * the new one is removed (only when empty), git's records of worktrees no longer on disk are
- * pruned, and the Common rules' old worktree sentence in data/rules.md is
- * rewritten.
+ * moved is mended with `git worktree repair` first. With every worktree gone, each old folder
+ * is removed (only when empty), git's records of worktrees no longer on disk are
+ * pruned, the Common rules' old worktree sentence in data/rules.md becomes
+ * `{{WORKTREES}}`'s, and the checkout's .cursorignore keeps its AGENTS.md out
+ * of Cursor sessions in the worktrees (projects.shield).
  */
 
 const fs = require("fs");
@@ -39,7 +40,9 @@ const APPLY = process.argv.includes("--apply");
 const DATA = env.dataDir;
 const CLAUDE = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "projects");
 const CURSOR = path.join(os.homedir(), ".cursor", "chats");
-const OLD_RULE = "another goes at `<repo>-worktrees/<branch>`, one level deep.";
+const OLD = `${path.dirname(DATA)}-worktrees`;
+const OLD_RULES = ["another goes at `<repo>-worktrees/<branch>`, one level deep.", `another goes at \`${OLD}/<project>/<branch>\`, one level deep.`];
+const RULE = "another goes at `{{WORKTREES}}/<project>/<branch>`, one level deep.";
 
 const inside = (p, dir) => typeof p === "string" && (p === dir || p.startsWith(dir + "/"));
 const swap = (p, from, to) => (inside(p, from) ? to + p.slice(from.length) : p);
@@ -222,69 +225,73 @@ function histories(from, to) {
   return notes;
 }
 
+/** Remove `dir` when only .DS_Store is left; says what it did. */
+function tidy(dir) {
+  if (!fs.existsSync(dir)) return;
+  const left = ls(dir).map((e) => e.name);
+  if (!left.every((n) => n === ".DS_Store")) return console.log(`  kept ${dir}: ${left.length} left`);
+  if (!APPLY) return;
+  for (const n of left) fs.rmSync(path.join(dir, n));
+  fs.rmdirSync(dir);
+  console.log(`  removed ${dir}`);
+}
+
 async function main() {
   const root = projects.WORKTREES;
-  // The project whose old folder is the new root goes first: its worktrees may stand where the others' folders go.
-  const all = projects.withRoot().filter((p) => !p.root).sort((a, b) => (`${b.path}-worktrees` === root) - (`${a.path}-worktrees` === root));
+  const all = projects.withRoot().filter((p) => !p.root);
   const folders = new Set(all.map((p) => p.id));
   const data = index();
   const running = await live();
   console.log(`${APPLY ? "Moving" : "Dry run (pass --apply to move)"}: into ${root}`);
   if (!running) console.log(`(no Bridge server answered on :${env.port}: only processes are checked for work in progress)`);
   const count = { moved: 0, held: 0, skipped: 0 };
-  const moving = new Set(); // what this run moves (or, dry, would)
+  const told = []; // [chat id, from, to]
   for (const p of all) {
-    const old = `${p.path}-worktrees`;
-    const isRoot = old === root;
-    if (!fs.existsSync(old)) continue;
-    console.log(`\n${p.id}: ${old} → ${p.worktrees}`);
-    if (!moving.has(p.worktrees) && (await tasks.linkedWorktree(p.worktrees))) {
-      count.held++;
-      console.log(`  held   all: ${p.worktrees} is still an old worktree; move it first`);
-      continue;
-    }
-    for (const e of ls(old).sort((a, b) => a.name.localeCompare(b.name))) {
-      if (e.name === ".DS_Store") continue;
-      // The new layout's project folders, in the old flat folder that is now the root.
-      if (isRoot && folders.has(e.name) && !(await tasks.linkedWorktree(path.join(old, e.name)))) continue;
-      const from = path.join(old, e.name);
-      const to = path.join(p.worktrees, e.name);
-      const ids = [...data.metas.filter((t) => inside(t.meta.worktree, from)).map((t) => t.id)];
-      let why = e.isDirectory() ? await blocker(from, p.path, to, ids, running) : ["skip", "not a folder"];
-      const repaired = why && why[0] === "repair";
-      if (repaired) why = null;
-      if (why) {
-        count[why[0] === "held" ? "held" : "skipped"]++;
-        console.log(`  ${why[0] === "held" ? "held" : "skip"}   ${e.name}: ${why[1]}`);
-        continue;
+    // Beside Bridge's checkout, then beside the project's own; for Bridge the second is the first's top level.
+    const sources = [...new Set([path.join(OLD, p.id), `${p.path}-worktrees`])].filter((d) => fs.existsSync(d));
+    if (!sources.length) continue;
+    console.log(`\n${p.id}: ${sources.join(", ")} → ${p.worktrees}`);
+    for (const old of sources) {
+      for (const e of ls(old).sort((a, b) => a.name.localeCompare(b.name))) {
+        if (e.name === ".DS_Store") continue;
+        const from = path.join(old, e.name);
+        // The other layout's project folders, in Bridge's flat folder.
+        if (old === OLD && folders.has(e.name) && !(await tasks.linkedWorktree(from))) continue;
+        const to = path.join(p.worktrees, e.name);
+        const ids = [...data.metas.filter((t) => inside(t.meta.worktree, from)).map((t) => t.id)];
+        let why = e.isDirectory() ? await blocker(from, p.path, to, ids, running) : ["skip", "not a folder"];
+        const repaired = why && why[0] === "repair";
+        if (repaired) why = null;
+        if (why) {
+          count[why[0] === "held" ? "held" : "skipped"]++;
+          console.log(`  ${why[0] === "held" ? "held" : "skip"}   ${e.name}: ${why[1]}`);
+          continue;
+        }
+        if (APPLY) {
+          fs.mkdirSync(p.worktrees, { recursive: true });
+          await tasks.git(["worktree", "move", from, to], p.path, 300000);
+        }
+        const chats = rewrite(data, from, to);
+        for (const id of chats) told.push([id, from, to]);
+        const notes = histories(from, to);
+        count.moved++;
+        console.log(`  ${APPLY ? "moved" : "move "}  ${e.name}${repaired ? ` (${APPLY ? "repaired" : "repairs"} git's links first: its main checkout moved)` : ""}${chats.length ? ` · chats ${chats.join(", ")}` : ""}${notes.length ? `\n         ${notes.join("\n         ")}` : ""}`);
       }
-      if (APPLY) {
-        fs.mkdirSync(p.worktrees, { recursive: true });
-        await tasks.git(["worktree", "move", from, to], p.path, 300000);
-      }
-      moving.add(from);
-      const chats = rewrite(data, from, to);
-      const notes = histories(from, to);
-      count.moved++;
-      console.log(`  ${APPLY ? "moved" : "move "}  ${e.name}${repaired ? ` (${APPLY ? "repaired" : "repairs"} git's links first: its main checkout moved)` : ""}${chats.length ? ` · chats ${chats.join(", ")}` : ""}${notes.length ? `\n         ${notes.join("\n         ")}` : ""}`);
     }
     if (!APPLY) continue;
     await tasks.git(["worktree", "prune"], p.path).catch((err) => console.log(`  prune failed: ${err.message}`));
-    if (isRoot) continue;
-    const left = ls(old).map((e) => e.name);
-    if (left.every((n) => n === ".DS_Store")) {
-      for (const n of left) fs.rmSync(path.join(old, n));
-      fs.rmdirSync(old);
-      console.log(`  removed ${old}`);
-    } else console.log(`  kept ${old}: ${left.length} left`);
+    for (const old of sources) if (old !== OLD) tidy(old);
   }
+  if (APPLY) tidy(OLD);
   const rules = path.join(DATA, "rules.md");
   const text = fs.existsSync(rules) ? fs.readFileSync(rules, "utf8") : "";
-  if (text.includes(OLD_RULE)) {
-    if (APPLY) writeAtomic(rules, text.replace(OLD_RULE, `another goes at \`${root}/<project>/<branch>\`, one level deep.`));
+  if (OLD_RULES.some((r) => text.includes(r))) {
+    if (APPLY) writeAtomic(rules, OLD_RULES.reduce((t, r) => t.replace(r, RULE), text));
     console.log(`\nCommon rules (data/rules.md): ${APPLY ? "rewrote" : "would rewrite"} the worktree sentence`);
   }
+  if (APPLY && projects.shield()) console.log(`\n${path.dirname(DATA)}/.cursorignore: hides its AGENTS.md from Cursor in the worktrees`);
   console.log(`\n${count.moved} ${APPLY ? "moved" : "to move"}, ${count.held} held, ${count.skipped} skipped`);
+  if (told.length) console.log(`\nChats whose worktree ${APPLY ? "moved" : "would move"}:\n${told.map(([id, from, to]) => `  ${id}  ${from} → ${to}`).join("\n")}`);
 }
 
 main().catch((err) => {

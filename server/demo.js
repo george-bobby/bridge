@@ -12,7 +12,7 @@ const DAY = 86400;
 const now = () => Math.floor(Date.now() / 1000);
 const iso = (secondsAgo) => new Date((now() - secondsAgo) * 1000).toISOString();
 const REPO = "/Users/you/Development/storefront";
-const WT = "/Users/you/Development/bridge-worktrees/storefront";
+const WT = "/Users/you/Development/bridge/worktrees/storefront";
 const GH = "https://github.com/acme/storefront/pull";
 const LINEAR = "https://linear.app/acme/issue";
 

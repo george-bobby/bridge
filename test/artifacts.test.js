@@ -45,7 +45,7 @@ const api = client(URL_);
 
 test.after(async () => {
   await stopServer(server);
-  for (const d of [tmp, `${tmp}-worktrees`]) fs.rmSync(d, { recursive: true, force: true });
+  fs.rmSync(tmp, { recursive: true, force: true });
 });
 
 const write = (rel, text) => {
