@@ -2321,7 +2321,7 @@ function changelog() {
  */
 function seedHealth(dataDir) {
   const stack = (...frames) => frames.map((f) => `at ${f}`);
-  const entry = (id, kind, source, message, count, firstAgo, lastAgo, frames = [], taskId = "") => ({ id, kind, source, message, stack: frames, ...(taskId ? { taskId } : {}), count, first: now() - firstAgo, last: now() - lastAgo });
+  const entry = (id, kind, source, message, count, firstAgo, lastAgo, frames = [], taskId = "") => ({ id, kind, source, message, stack: frames, ...(taskId ? { taskId } : {}), count, first: now() - firstAgo, last: now() - lastAgo, told: true });
   fs.writeFileSync(
     path.join(dataDir, "errors.json"),
     JSON.stringify({

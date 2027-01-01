@@ -568,6 +568,11 @@ async function onJobEnd(e) {
   if (role === "orchestrator" || e.kind === "compact") {
     // Its failed turn goes again once its agent answers, ahead of what's queued.
     if (role === "orchestrator" && passes) return agentFailed(runId, result, { retry: true });
+    // One that won't pass waits in its reply for you, and counts in Settings › Health.
+    if (role === "orchestrator" && failed && !limit && why !== "stopped") {
+      const { label } = failedAgent(runId);
+      tasks.appendEvent({ taskId: runId, name: "agent-error", status: "agent-error", text: `${label} failed: ${oneLine(result.error || result.text, 300) || "no reason given"}`, agent: e.agent });
+    }
     // Nothing queued behind it, so every relay turn has run: what relay held for it and it left is yours.
     if (!jobs.drain(runId) && role === "orchestrator") {
       // Its task list after your message: the items no worker owns, checked once.
@@ -785,11 +790,12 @@ async function failsOver(runId, text) {
   const to = run && (await failover.after(run, agent));
   if (!to) return false;
   forget(runId);
-  tasks.appendEvent({ taskId: runId, name: "usage-limit", text: oneLine(text, 300), agent });
   const note = `${label} hit its usage limit (${oneLine(text, 200)}), so you now run on ${failover.label(to.agent)}`;
   try {
     if (projects.isOrchestrator(runId)) await resume(runId, { note });
     else await relaunch(runId, `${note}.`, { event: false });
+    // Only once it moved: a failover that fails leaves the stop to its caller's usage-limit.
+    tasks.appendEvent({ taskId: runId, name: "usage-limit", text: oneLine(text, 300), agent });
     return true;
   } catch (e) {
     tasks.appendEvent({ taskId: runId, name: "failover-failed", text: e.message });

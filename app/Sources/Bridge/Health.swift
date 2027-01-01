@@ -52,6 +52,10 @@ struct HealthSettings: View {
     }
 
     @ViewBuilder var sections: some View {
+        if let e = model.errors["health"] {
+            LoadError(title: "Couldn't read Bridge's health: this is the last read", message: e, compact: true) { Task { await model.loadHealth() } }
+                .padding(.bottom, 20.z)
+        }
         errorsSection
         crashesSection
         agentsSection

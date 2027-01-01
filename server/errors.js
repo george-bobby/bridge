@@ -61,7 +61,8 @@ const SHAPES = [
 ];
 const HEADER = /\b((?:proxy-)?authorization|cookie|set-cookie|x-api-key)(["']?\s*[:=]\s*)[^\n]*/gi;
 const SCHEME = /\b(bearer|basic)\s+[\w.~+/=-]{6,}/gi;
-const PAIR = /\b([\w-]*(?:token|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key|credential)[\w-]*)(["']?\s*[:=]\s*["']?)([^\s"'&,;)}\]]+)/gi;
+// A quoted value runs to its closing quote (spaces and escapes included), a bare one to a delimiter.
+const PAIR = /\b([\w-]*(?:token|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key|credential)[\w-]*)(["']?\s*[:=]\s*)("(?:[^"\\\n]|\\.)*"?|'(?:[^'\\\n]|\\.)*'?|[^\s"'&,;)}\]]+)/gi;
 const USERINFO = /(\w+:\/\/)[^\s/@:]+:[^\s/@]+@/g;
 const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|API_KEY|_KEY)$/i;
 
@@ -70,7 +71,7 @@ function redact(text) {
   let s = String(text == null ? "" : text);
   const known = [...env.secrets(), ...Object.entries(process.env).filter(([k, v]) => SECRET_NAME.test(k) && v).map(([, v]) => v)];
   for (const v of known) if (String(v).length >= 6) s = s.split(String(v)).join("[redacted]");
-  s = s.replace(HEADER, "$1$2[redacted]").replace(SCHEME, "$1 [redacted]").replace(USERINFO, "$1[redacted]@").replace(PAIR, "$1$2[redacted]");
+  s = s.replace(HEADER, "$1$2[redacted]").replace(SCHEME, "$1 [redacted]").replace(USERINFO, "$1[redacted]@").replace(PAIR, (_, key, sep, value) => `${key}${sep}${/^["']/.test(value) ? `${value[0]}[redacted]${value[0]}` : "[redacted]"}`);
   for (const shape of SHAPES) s = s.replace(shape, "[redacted]");
   s = s.split(`${ROOT}/`).join("");
   const home = os.homedir();
@@ -85,12 +86,14 @@ function routeOf(method, pathname) {
   return `${method} ${parts.join("/")}`;
 }
 
-/** The chat a route names (`/api/runs/<id>…`, `/api/tasks/<id>…`), else "". */
+/** The chat a route names (`/api/runs/<id>…`, `/api/tasks/<id>…`) when it's one that exists, else "": anything else in the path could be anything. */
 function taskOf(pathname) {
   const m = /^\/api\/(?:runs|tasks)\/([^/]+)/.exec(String(pathname || ""));
   if (!m) return "";
   try {
-    return require("./store").safeId(decodeURIComponent(m[1])) || "";
+    const store = require("./store");
+    const id = store.safeId(decodeURIComponent(m[1]));
+    return id && redact(id) === id && fs.existsSync(store.runFile(id)) ? id : "";
   } catch {
     return "";
   }
@@ -112,17 +115,34 @@ function messageOf(e) {
   return clip(redact(m).trim(), 500, "…");
 }
 
-/** Its stack's first frames, redacted. */
+/** Its stack's first frames, redacted; read after its message, which can hold anything, a line like a frame too. */
 function stackOf(e) {
-  const lines = String((e && e.stack) || "").split("\n").filter((l) => /^\s+at /.test(l));
+  let stack = String((e && e.stack) || "");
+  const head = e && e.stack ? String(e) : "";
+  if (head && stack.startsWith(head)) stack = stack.slice(head.length);
+  const lines = stack.split("\n").filter((l) => /^\s+at /.test(l));
   return lines.slice(0, FRAMES).map((l) => clip(redact(l.trim()), 300, "…"));
 }
 
 const listeners = new Set();
-/** `fn(entry)` once for each entry new to the log. */
+/**
+ * `fn(entry)` once for each entry new to the log, starting with those no
+ * listener took yet (a crash while the server loaded, or one whose listener
+ * threw): an entry is `told` once every listener returned.
+ */
 function onNew(fn) {
   listeners.add(fn);
+  for (const entry of load().errors) if (!entry.told) tell(entry);
   return () => listeners.delete(fn);
+}
+
+function tell(entry) {
+  if (!listeners.size) return;
+  try {
+    for (const fn of listeners) fn(entry);
+    entry.told = true;
+    save();
+  } catch {}
 }
 
 /**
@@ -138,7 +158,6 @@ function record({ kind, source = "", error = null, message = "", taskId = "" }) 
     const id = createHash("sha1").update(`${kind}\n${where}\n${text.replace(/\d+/g, "N")}`).digest("hex").slice(0, 12);
     const at = now();
     let entry = s.errors.find((x) => x.id === id);
-    const fresh = !entry;
     if (entry) {
       entry.count++;
       entry.last = at;
@@ -152,12 +171,7 @@ function record({ kind, source = "", error = null, message = "", taskId = "" }) 
       while (s.errors.length > MAX) s.errors.splice(s.errors.reduce((old, x, i) => (x.last < s.errors[old].last ? i : old), 0), 1);
     }
     save();
-    if (fresh)
-      for (const fn of listeners) {
-        try {
-          fn(entry);
-        } catch {}
-      }
+    if (!entry.told) tell(entry);
     return entry;
   } catch {
     return null;
@@ -168,20 +182,24 @@ function record({ kind, source = "", error = null, message = "", taskId = "" }) 
 const list = () => [...load().errors].sort((a, b) => b.last - a.last || b.first - a.first);
 
 /**
- * The crash reports in `names` not seen before (and remembers them all). The
- * first look ever only remembers: reports from before the log started
- * aren't news.
+ * The crash reports in `names` not seen yet; `seenCrashes` once each is
+ * handled. The first look ever only remembers: reports from before the log
+ * started aren't news.
  */
 function newCrashes(names) {
   const s = load();
-  const first = !Array.isArray(s.crashes);
-  const seen = new Set(s.crashes || []);
-  const fresh = first ? [] : names.filter((n) => !seen.has(n));
-  if (first || fresh.length) {
-    s.crashes = [...new Set([...names, ...(s.crashes || [])])].slice(0, 500);
-    save();
+  if (!Array.isArray(s.crashes)) {
+    seenCrashes(names);
+    return [];
   }
-  return fresh;
+  const seen = new Set(s.crashes);
+  return names.filter((n) => !seen.has(n));
+}
+
+function seenCrashes(names) {
+  const s = load();
+  s.crashes = [...new Set([...names, ...(s.crashes || [])])].slice(0, 500);
+  save();
 }
 
 /**
@@ -207,4 +225,4 @@ function guard(source, fn) {
   }
 }
 
-module.exports = { FILE, MAX, record, route, list, onNew, newCrashes, watchProcess, guard, redact, routeOf, taskOf, flush };
+module.exports = { FILE, MAX, record, route, list, onNew, newCrashes, seenCrashes, watchProcess, guard, redact, routeOf, taskOf, flush };

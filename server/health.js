@@ -85,22 +85,25 @@ function crashFiles() {
     .sort((a, b) => b.mtime - a.mtime);
 }
 
-/** The newest reports, read once per file and change. One that won't parse still lists, with what it is. */
+/** One report, read once per change. One that won't parse still lists, with what it is. */
+function summary({ file, mtime }) {
+  const key = `${file} ${mtime}`;
+  if (!parsed.has(key)) {
+    let s;
+    try {
+      s = parse(file, fs.readFileSync(path.join(crashDir(), file), "utf8"));
+    } catch {
+      s = { app: file.split("-")[0], version: "", at: 0, type: "", reason: "couldn't read this report", frames: [] };
+    }
+    parsed.set(key, { file, ...s, at: s.at || Math.floor(mtime / 1000) });
+  }
+  return parsed.get(key);
+}
+
+/** The newest reports for the page. */
 function crashes() {
   const files = crashFiles();
-  const out = files.slice(0, SHOWN).map(({ file, mtime }) => {
-    const key = `${file} ${mtime}`;
-    if (!parsed.has(key)) {
-      let summary;
-      try {
-        summary = parse(file, fs.readFileSync(path.join(crashDir(), file), "utf8"));
-      } catch {
-        summary = { app: file.split("-")[0], version: "", at: 0, type: "", reason: "couldn't read this report", frames: [] };
-      }
-      parsed.set(key, { file, ...summary, at: summary.at || Math.floor(mtime / 1000) });
-    }
-    return parsed.get(key);
-  });
+  const out = files.slice(0, SHOWN).map(summary);
   if (parsed.size > 4 * SHOWN) for (const k of [...parsed.keys()].slice(0, parsed.size - 2 * SHOWN)) parsed.delete(k);
   return { list: out.sort((a, b) => b.at - a.at), total: files.length };
 }
@@ -148,12 +151,13 @@ function file(key, text) {
 
 const when = (s) => new Date(s * 1000).toTimeString().slice(0, 5);
 
-/** A new crash report since the last look: one to-do each. */
+/** Each crash report new since the last look: one to-do each, oldest first, and seen once it's filed (a failed write tries again next look). */
 function scanCrashes() {
   const files = crashFiles();
   const fresh = new Set(errors.newCrashes(files.map((f) => f.file)));
-  for (const c of crashes().list.filter((x) => fresh.has(x.file)).reverse()) {
+  for (const c of files.filter((f) => fresh.has(f.file)).map(summary).sort((a, b) => a.at - b.at)) {
     file(`health:crash:${c.file}`, `${c.app || "Bridge"} crashed at ${when(c.at)}${c.type ? ` (${c.type})` : ""}. Settings › Health has its report.`);
+    errors.seenCrashes([c.file]);
   }
 }
 

@@ -20,6 +20,7 @@ Object.assign(process.env, { BRIDGE_DATA_DIR: path.join(tmp, "data"), BRIDGE_ENV
 const errors = require("../server/errors");
 const health = require("../server/health");
 const tasks = require("../server/tasks");
+const store = require("../server/store");
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 const ROOT = path.join(__dirname, "..");
@@ -47,6 +48,36 @@ test("a failure is kept without a secret, a request's body or your home's path",
   assert.equal(parse.message, 'Unexpected token \'h\', "…"... is not valid JSON', "a body quoted back is dropped");
   assert.deepEqual(entry.stack, ["at push (~/Development/app/push.js:12:3)", "at handle (server/index.js:40:5)"], "your home as ~, Bridge's own files by their path in it");
   assert.equal(entry.taskId, "t-1");
+});
+
+test("a quoted secret goes whole, a message's lines never pass for frames, and only a real chat's id is kept", () => {
+  assert.equal(errors.redact(`password="correct horse battery" then {"api_key": "a b\\"c d"} and secret='x y`), `password="[redacted]" then {"api_key": "[redacted]"} and secret='[redacted]'`);
+  const body = new Error('bad body: {"note": "fine\n    at hunter77 (leak.js:1:1)"}');
+  const entry = errors.record({ kind: "route", source: "POST /api/multiline", error: body });
+  assert.ok(entry.stack.length > 0 && !entry.stack.some((l) => l.includes("hunter77")), "only the stack's own frames");
+  store.saveRun(store.blankRun("t-real"));
+  assert.equal(errors.taskOf("/api/runs/t-real/queue"), "t-real");
+  assert.equal(errors.taskOf("/api/runs/t-not-a-chat/queue"), "", "a chat that doesn't exist");
+  assert.equal(errors.taskOf(`/api/runs/${LINEAR}/queue`), "", "a secret in the path");
+});
+
+test("an error no listener took yet is told once one registers, and a listener that threw gets it again", () => {
+  let fail = true;
+  const heard = [];
+  const off = errors.onNew((e) => {
+    if (fail) throw new Error("to-do write failed");
+    heard.push(e.source);
+  });
+  const e = errors.record({ kind: "harness", source: "told later", message: "boom" });
+  assert.equal(e.told, undefined, "a listener threw: not told");
+  off();
+  fail = false;
+  const before = healthTodos("error").length;
+  errors.onNew((x) => heard.push(x.source));
+  assert.ok(heard.includes("told later") && e.told, "told when a listener registers");
+  errors.record({ kind: "harness", source: "told later", message: "boom" });
+  assert.equal(healthTodos("error").length, before, "the to-do it already had is the only one");
+  assert.equal(heard.filter((s) => s === "told later").length, 1);
 });
 
 test("the same failure is one entry with a count; a new kind is one Inbox to-do", () => {
@@ -110,6 +141,23 @@ test("the app's crash reports: newest first, the crashed thread's top frames, on
   health.scanCrashes();
   assert.equal(healthTodos("crash").length, 2, "each report once");
   assert.ok(!JSON.stringify(health.view()).includes(HOME), "no path to your home in the answer");
+
+  // More new reports than the page shows: each still gets its to-do.
+  for (let i = 0; i < 22; i++) ips(`Bridge-2026-12-24-1000${String(i).padStart(2, "0")}.ips`, `2026-12-24 10:00:${String(i).padStart(2, "0")}.00 +0000`, { exception: { type: "EXC_CRASH" }, frames: [] });
+  health.scanCrashes();
+  assert.equal(healthTodos("crash").length, 24);
+  assert.equal(health.crashes().list.length, 20, "the page shows the newest 20");
+
+  // A to-do that couldn't be saved is filed on the next look.
+  ips("Bridge-2026-12-25-080000.ips", "2026-12-25 08:00:00.00 +0000", { exception: { type: "EXC_CRASH" }, frames: [] });
+  const addTodo = tasks.addTodo;
+  tasks.addTodo = () => {
+    throw new Error("disk full");
+  };
+  assert.throws(() => health.scanCrashes(), /disk full/);
+  tasks.addTodo = addTodo;
+  health.scanCrashes();
+  assert.equal(healthTodos("crash").length, 25);
 });
 
 test("each agent's week: failed turns, stuck turns, usage-limit stops, Bridge's retries and failovers", () => {

@@ -10,7 +10,7 @@ const assert = require("node:assert");
 const fs = require("fs");
 
 const PORT = 31800 + Math.floor(Math.random() * 98);
-const { api, waitFor, statusIs, worker, spawnTask, down, up, ENV } = require("./rig")(PORT, { tick: 100 });
+const { api, waitFor, statusIs, worker, spawnTask, down, up, idle, ENV } = require("./rig")(PORT, { tick: 100 });
 
 const health = () => api("GET", "/api/health");
 const week = async (agent) => (await health()).agents.find((a) => a.agent === agent);
@@ -35,11 +35,23 @@ test("an agent CLI that exits before saying anything is logged against its agent
   assert.deepEqual([entry.source, entry.taskId, entry.message], ["Cursor", t.taskId, "exit 3: cursor-agent: unknown option --force"]);
 });
 
+test("an orchestrator turn that fails for good counts too", async (t0) => {
+  t0.after(up);
+  await waitFor(idle("orchestrator"), 15000, "orchestrator idle");
+  const before = (await week("claude")).errors;
+  down("bad");
+  assert.equal((await api("POST", "/api/runs/orchestrator/followup", { text: "where are we" })).ok, true);
+  await waitFor(async () => (await week("claude")).errors === before + 1, 15000, "the failure counted");
+  up();
+  await waitFor(idle("orchestrator"), 15000, "orchestrator idle");
+  assert.equal((await week("claude")).errors, before + 1, "once");
+});
+
 test("each agent's week counts the turns it failed, the limits it hit and Bridge's retries", async (t0) => {
   t0.after(up);
   const limited = await spawnTask("out of usage", "stub:limit");
   await waitFor(statusIs(limited.taskId, "usage-limit"), 15000, "usage-limit");
-  assert.deepEqual(await week("claude"), { agent: "claude", label: "Claude", errors: 0, stuck: 0, limits: 1, retries: 0, failovers: 0 });
+  assert.deepEqual(await week("claude"), { agent: "claude", label: "Claude", errors: 1, stuck: 0, limits: 1, retries: 0, failovers: 0 });
 
   down();
   const t = await worker("devin down", "stub:report=ready-for-review", { agent: "devin", permissionMode: "bypassPermissions" });
