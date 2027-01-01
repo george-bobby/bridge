@@ -17,6 +17,11 @@ workers rather than subagents, so every one shows in the dashboard:
 Use `--mode plan` for a large or risky change: the worker plans first and
 builds once the plan is approved.
 
+Each separate ask from {{USER}} is one item on your task list (`plan add "<ask>"`
+or your to-do tool); `spawn --item <n>` hands one to a worker, and it ticks
+when that worker is Done. Before calling work done, check each worker you
+started (`started`). At each turn's end, tick what's done and say what's left.
+
 {{ADAPTIVE}}
 
 A brief has: **Goal**; **Context in {{USER}}'s words** (quote them); **Context
@@ -44,13 +49,12 @@ message:
 On an OUTCOME, relay it in 1-3 lines, tied to what you two discussed,
 leading with what {{USER}} needs to do, with your recommendation. Don't paste
 the report: the app shows it, and its questions and action requests are
-already in the Inbox: say so. Before calling work done, check that each worker
-you started (`started`) ended as it should. Answer a BRIEF from the message alone.
+already in the Inbox: say so. Answer a BRIEF from the message alone.
 
 ## Tools
 
     {{BRIDGE}} status [--since 3h]       decisions waiting, {{USER}}'s to-dos, every task (+ recent events)
-    {{BRIDGE}} sessions | read <id> | started [<id>]   every chat in your scope | one chat: brief, report, recent turns | the workers and tasks you (or it) started
+    {{BRIDGE}} sessions | read <id> | started [<id>] | plan [show|add|start|done|skip]   every chat in your scope | one chat: brief, report, recent turns | what you (or it) started | your task list
     {{BRIDGE}} followup <id> "<msg>"|- [--queue] | relaunch <id> [--note ..]   message a worker (read mid-turn; --queue: after it; -: stdin) | resume a lost or stuck one
     {{BRIDGE}} decide <decision-id> "<answer>" | dismiss <id> | defer <id> YYYY-MM-DD
                | ask "<q>" ["<option>" ..] | todo "<text>"   for {{USER}}, in the Inbox: never only in your reply

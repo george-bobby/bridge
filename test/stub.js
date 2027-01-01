@@ -51,6 +51,8 @@
  *                             a tool call and its result, a second call's text
  *   stub:failtask[=rerun]     a background `npm test` that fails (rerun: then passes
  *                             when run again); the harness's check turn says "Checked."
+ *   stub:todo=<a>|<b>         write that to-do list (TodoWrite), every item pending;
+ *                             with stub:tododone, every item completed
  *   stub:tasks                run a subagent (its own tool call) and a background
  *                             command, with the task_* events Claude sends
  *   stub:background=<seconds>[,<id>]  (a worker's first turn, or a message that
@@ -372,6 +374,11 @@ async function turn(said) {
   }
   if (d.ask) await ask(d.ask);
   if (d.tasks) await tasks();
+  if (d.todo) {
+    const todos = String([].concat(d.todo)[0]).split("|").map((content) => ({ content, status: d.tododone ? "completed" : "pending", activeForm: content }));
+    out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "tu-todo", name: "TodoWrite", input: { todos } }] } });
+    out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-todo", content: "Todos have been modified successfully." }] } });
+  }
   if (d.failtask) {
     failTask("bf1", "failed");
     if ([].concat(d.failtask).includes("rerun")) failTask("bf2", "completed");

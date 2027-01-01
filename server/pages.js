@@ -7,9 +7,9 @@
  * grow with the chat. Each run file gets an index instead, built once per
  * version of the file (its stamp): where each message's bytes are, how many
  * rows it lays out (`rowsOf`), and the few things the app needs
- * from the whole chat: the prompts (for the stepper and the Prompts list),
- * the to-do calls the task list replays and the subagent and background task
- * records. A page is then the run's own fields plus a slice of the file's
+ * from the whole chat: the prompts (for the stepper and the Prompts list)
+ * and the subagent and background task records (the task list is Bridge's
+ * own, server/plan.js). A page is then the run's own fields plus a slice of the file's
  * bytes, never parsed and re-serialised. Pages are anchored on a message id,
  * so a chat that grew in between still pages correctly; one that lost the
  * message (a rewind, a clear) says `gone`.
@@ -24,7 +24,6 @@ const { json, wellFormed, clip } = require("./text");
 
 /** About how many rows the app lays out at the end of a chat, and per page. */
 const ROWS = 60;
-const PLAN_TOOLS = new Set(["TodoWrite", "todo_write", "update_plan"]);
 const PROMPT_TEXT = 200;
 // The calls the app never folds: edits, subagents, questions and plans.
 const SHOWN_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit", "Delete", "Task", "Agent", "task", "AskUserQuestion", "ExitPlanMode", "EnterPlanMode", "askQuestion", "createPlan"]);
@@ -118,22 +117,6 @@ function rowsOf(m) {
   return rows;
 }
 
-/** The to-do calls a replay of the task list needs: from the last that
- *  replaces the list (the app's Plan.of) to the end. */
-function planTail(calls) {
-  for (let k = calls.length - 1; k >= 0; k--) {
-    let raw = null;
-    try {
-      raw = JSON.parse(calls[k].raw);
-    } catch {}
-    if (!raw || typeof raw !== "object") continue;
-    const list = Array.isArray(raw.todos) && raw.todos.length ? raw.todos : Array.isArray(raw.plan) ? raw.plan : [];
-    const items = list.filter((t) => t && (String(t.content || t.step || t.title || t.activeForm || "").trim() || t.id));
-    if (!raw.merge && (items.length || raw.todos != null)) return calls.slice(k);
-  }
-  return calls;
-}
-
 const stampOf = (st) => `${st.ino}:${st.size}:${st.mtimeMs}`;
 
 /** The run's index for the file open on `fd`, built if its stamp moved. */
@@ -163,7 +146,6 @@ function indexOf(id, fd) {
   const ids = new Array(n);
   const rows = new Array(n);
   const prompts = [];
-  const calls = [];
   const tasks = [];
   for (let i = 0; i < n; i++) {
     const a = s[2 + 2 * i];
@@ -177,10 +159,9 @@ function indexOf(id, fd) {
     ids[i] = String(m.id || "");
     rows[i] = rowsOf(m);
     if (!["assistant", "event", "relay", "harness"].includes(m.role)) prompts.push({ i, id: ids[i], ts: m.ts || 0, text: clip(String(m.text || ""), PROMPT_TEXT) });
-    for (const step of steps) if (step && step.kind === "tool" && PLAN_TOOLS.has(step.name) && step.raw) calls.push({ i, raw: String(step.raw) });
     for (const t of Array.isArray(m.tasks) ? m.tasks : []) tasks.push({ i, task: t });
   }
-  const index = { stamp, head, at, ids, rows, prompts, plan: planTail(calls), tasks };
+  const index = { stamp, head, at, ids, rows, prompts, tasks };
   cache.set(id, index);
   while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
   return index;
@@ -228,7 +209,7 @@ function withRun(id, fn) {
 /**
  * The end of the chat: the run's own fields with its last messages (about
  * `rows` rows), where they start (`from`), how many there are (`total`) and
- * the whole chat's prompts, task-list calls and tasks, each with its
+ * the whole chat's prompts and tasks, each with its
  * message's index. `have` the stamp the app holds: `{same}` while unchanged.
  * The JSON text of everything but `seq` and `queue`, or null.
  */
@@ -239,7 +220,7 @@ function tail(id, { rows = ROWS, have = "" } = {}) {
     const from = startBefore(index, total, rows);
     const head = json(index.head);
     const run = `${head.slice(0, -1)}${head.length > 2 ? "," : ""}"messages":${slice(fd, index, from, total)}}`;
-    return `{"run":${run},"from":${from},"total":${total},"prompts":${json(index.prompts)},"plan":${json(index.plan)},"tasks":${json(index.tasks)},"stamp":${json(index.stamp)}`;
+    return `{"run":${run},"from":${from},"total":${total},"prompts":${json(index.prompts)},"tasks":${json(index.tasks)},"stamp":${json(index.stamp)}`;
   });
 }
 

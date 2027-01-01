@@ -10,6 +10,7 @@
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
+const plan = require("./plan");
 const projects = require("./projects");
 const env = require("./env");
 const store = require("./store");
@@ -23,7 +24,7 @@ const adaptive = require("./adaptive");
 const artifacts = require("./artifacts");
 const { json, clip } = require("./text");
 const { events, pending, running, runningIds, awaitingIds, announceStart, NOT_PERMISSION, inboxChanged, pendingCount, askSummary, briefingImport } = require("./live");
-const { policyVerdict, covered, workingMode, tuneOf, modeLine, lead, routingLine } = require("./session");
+const { policyVerdict, covered, workingMode, tuneOf, modeLine, lead, routingLine, asksLine } = require("./session");
 
 let steerSeq = 0; // steers in the order they were sent, across chats and processes
 
@@ -976,7 +977,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       owner.fresh = false;
       if (schedule) owner.schedule = schedule;
       if (owner.role !== "orchestrator") tasks.writeMeta(runId, { status: "working", lastStartAt: Math.floor(Date.now() / 1000) });
-      const said = lead(lead(text, rule), routingLine(owner.role, role));
+      const said = lead(lead(lead(text, asksLine(role, text)), rule), routingLine(owner.role, role));
       (cp || Promise.resolve()).then(() => owner.sendTurn(said));
       announceStart();
       return reply;
@@ -1118,6 +1119,12 @@ function wire(child, runId, msgId, kind, gate = null) {
           const known = block.id ? toolStep.get(block.id) : undefined;
           const detail = describeTool(block);
           const raw = rawInput(block.name, block.input);
+          // Its to-do list is the chat's task list, whichever agent wrote it (server/plan.js).
+          if (TODO_TOOLS.has(block.name) && kind !== "compact") {
+            try {
+              plan.fold(runId, block.input);
+            } catch {}
+          }
           // Cursor's questions and plan, from the whole input: they wait for
           // you once the turn has ended (`defer`), never live.
           const lifted = asks.LATER.has(block.name) ? asks.lift(block.name, block.input) : null;

@@ -678,7 +678,8 @@ function stampOf(file) {
 
 function summaryStamp(f, projectsStamp = require("./projects").folders()) {
   const runStamp = stampOf(path.join(RUNS_DIR, f));
-  return runStamp && `${runStamp}|${stampOf(path.join(DATA_DIR, "tasks", f.slice(0, -5), "meta.json"))}|${projectsStamp}`;
+  const dir = path.join(DATA_DIR, "tasks", f.slice(0, -5));
+  return runStamp && `${runStamp}|${stampOf(path.join(dir, "meta.json"))}|${stampOf(path.join(dir, "plan.json"))}|${projectsStamp}`;
 }
 
 /** The cache entry for a run file, read again only when its stamp moved. */
@@ -710,7 +711,9 @@ function cachedSummary(f, projectsStamp) {
   const hit = summaryEntry(f, projectsStamp);
   if (!hit || !hit.summary) return null;
   hit.summary.unread = unreadOf(hit);
-  return require("./status").apply(hit.summary, hit.own);
+  const out = require("./status").apply(hit.summary, hit.own);
+  if (out.plan.some((x) => x.worker)) out.plan = require("./plan").view(out.runId, out.plan);
+  return out;
 }
 
 /** One chat's summary (its title, who and text) without parsing its transcript again. */
@@ -738,12 +741,14 @@ function summariseRun(run) {
   let meta = {};
   try {
     meta = JSON.parse(fs.readFileSync(path.join(DATA_DIR, "tasks", run.runId, "meta.json"), "utf8"));
-    task = { status: meta.status || "", branch: meta.branch || "", prUrl: require("./tasks").firstUrl(meta.prUrl), title: meta.title || "", worktree: meta.worktree || "", plan: Array.isArray(meta.plan) ? meta.plan : [] };
+    task = { status: meta.status || "", branch: meta.branch || "", prUrl: require("./tasks").firstUrl(meta.prUrl), title: meta.title || "", worktree: meta.worktree || "" };
   } catch {}
   return {
     runId: run.runId,
     kind: run.kind || "slack",
     task,
+    // Its task list (server/plan.js), a worker's items as stored: cachedSummary reads them as their workers stand.
+    plan: require("./plan").read(run.runId).items,
     title: run.title || "",
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,

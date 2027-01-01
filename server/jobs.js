@@ -76,7 +76,7 @@ const { readJson, writeJson } = require("./text");
 const versions = require("./versions");
 const adaptive = require("./adaptive");
 const { events, pending, running, isRunning, reserved, retrying, awaitAgent, reserve, runningIds, activeTurns, sessionPids, activity, turns, awaitingIds, announceStart, waitingIds, pendingPermissions, liveAsks, pendingCount, briefingImport } = require("./live");
-const { ROOT, BRIDGE, workingMode, startMode, agentMode, resolveWorkdir, permissionArgs, tuneOf, modeLine, roleOf, mcpPolicy, sessionSettings, fill, projectOf, systemPrompt, relayLine, relayOf, orchestratorRoster, rosterRows, lead, MCP_OFF, mcpLabel, routingLine, mcpWaitMs, sessionEnv, terminalCommand } = require("./session");
+const { ROOT, BRIDGE, workingMode, startMode, agentMode, resolveWorkdir, permissionArgs, tuneOf, modeLine, roleOf, mcpPolicy, sessionSettings, fill, projectOf, systemPrompt, relayLine, relayOf, orchestratorRoster, rosterRows, lead, MCP_OFF, mcpLabel, routingLine, asksLine, mcpWaitMs, sessionEnv, terminalCommand } = require("./session");
 const { wire, writeLine, addLiveStep, flushLive } = require("./stream");
 
 /* ------------------------------------------------------------------ launch */
@@ -127,7 +127,7 @@ function launch(run, { prompt: ask, kind, config, label, sender }) {
   const brief = kind === "compact" ? "" : compacted || agents.handoff(run, agent, { meta: tasks.readMeta(run.runId) || {}, report, ask: kind === "followup" ? ask : "" });
   if (adaptiveChoice) store.appendMessage(run, { role: "event", phase: "agent", text: adaptive.event(adaptiveChoice) });
   if (brief && !compacted) store.appendMessage(run, { role: "event", phase: "handoff", text: `Handed over to **${agents.AGENTS[agent].label}** with a briefing of the session so far` });
-  let prompt = lead(lead(turnPrompt, brief), fork && kind !== "compact" ? fork.note : "");
+  let prompt = lead(lead(lead(turnPrompt, kind === "compact" ? "" : asksLine(sender, ask)), brief), fork && kind !== "compact" ? fork.note : "");
   // A chat imported from an agent's own history resumes a session Bridge
   // never set up, and a resumed session keeps the system prompt it started
   // with: its first turn here carries Bridge's instructions inline.

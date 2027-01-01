@@ -24,9 +24,11 @@ const LINEAR = "https://linear.app/acme/issue";
 const pr = (n, o = {}) => ({ url: `${GH}/${n}`, number: n, state: "OPEN", draft: false, issueKey: "", ...o });
 const issue = (key, state, stateType, prs = []) => ({ key, state, stateType, prs });
 /** A worker chat that has run: its run file, and its task meta's status and branch. */
-function chat(id, { meta = {}, ...run } = {}) {
+function chat(id, { meta = {}, plan, ...run } = {}) {
   store.saveRun({ ...store.blankRun(id), kind: "task", action: "acted", messages: [{ id: "m1", role: "assistant", text: "done", state: "done" }], ...run });
   tasks.writeMeta(id, { kind: "task", title: run.title || id, status: "ready-for-review", branch: "", ...meta });
+  // Its task list (server/plan.js).
+  if (plan) require("../server/plan").fold(id, { todos: plan.map((x) => ({ content: x.text, status: x.status })) });
   return () => store.runSummary(id);
 }
 const feeds = ({ pulls = [], issues = [] } = {}) => {
@@ -155,7 +157,7 @@ test("a worker stays in review until the last PR lands, even when Linear is done
   assert.equal(worker().status, "progress");
   feeds({ pulls: [first, pr(32, { state: "MERGED" })], issues });
   assert.equal(worker().status, "done");
-  const planned = chat("follow-up", { prUrl: first.url, meta: { plan: [{ text: "Verify", status: "pending" }] } });
+  const planned = chat("follow-up", { prUrl: first.url, plan: [{ text: "Verify", status: "pending" }] });
   assert.equal(planned().status, "progress");
   feeds({ pulls: [pr(31)], issues });
   assert.equal(planned().status, "review", "a reopened PR goes back into review");
@@ -163,7 +165,7 @@ test("a worker stays in review until the last PR lands, even when Linear is done
 
 test("an issue's other PR does not put a worker's unfinished plan in review", () => {
   feeds({ pulls: [pr(33)], issues: [issue("WEB-33", "Todo", "unstarted", [pr(33).url])] });
-  const worker = chat("plan-only", { linearUrl: `${LINEAR}/WEB-33`, meta: { plan: [{ text: "Build", status: "pending" }] } });
+  const worker = chat("plan-only", { linearUrl: `${LINEAR}/WEB-33`, plan: [{ text: "Build", status: "pending" }] });
   assert.equal(worker().prUrl, pr(33).url);
   assert.equal(worker().status, "progress");
 });

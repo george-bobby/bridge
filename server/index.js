@@ -40,6 +40,7 @@ const restart = require("./restart");
 const pages = require("./pages");
 const artifacts = require("./artifacts");
 const whatStarted = require("./started");
+const plan = require("./plan");
 const { json } = require("./text");
 
 // A turn's edits to its artifacts become one version each (server/artifacts.js).
@@ -355,7 +356,13 @@ async function handle(req, res) {
         if (scope.why) return forbid(scope.why);
         // The session that asked (`bridge started` lists its workers); never a body field but an orchestrator's checked `by`.
         const spawnedBy = req.session || by;
-        return ok(await harness.spawnTask({ repo: scope.repo, title: body.title, brief: body.brief, branch: body.branch, base: body.base, workspace: body.workspace, opts: body.opts, model: body.model, mode: body.mode, start: body.start !== false, wait: body.wait !== false, meta: spawnedBy ? { spawnedBy } : {} }));
+        // Its item on the spawner's task list (`--item <n>`) is checked before anything is made.
+        const item = body.item === undefined || body.item === null || body.item === "" ? undefined : String(body.item);
+        if (item !== undefined && !(spawnedBy && plan.read(spawnedBy).items[Number(item) - 1])) return sendJson(res, 400, { ok: false, error: spawnedBy ? `no item ${item} on your task list` : "--item needs a session's task list" });
+        const out = await harness.spawnTask({ repo: scope.repo, title: body.title, brief: body.brief, branch: body.branch, base: body.base, workspace: body.workspace, opts: body.opts, model: body.model, mode: body.mode, start: body.start !== false, wait: body.wait !== false, meta: spawnedBy ? { spawnedBy } : {} });
+        // An orchestrator's worker is an item on its list, the one it named or a new one with its title.
+        if (spawnedBy && (item !== undefined || projects.isOrchestrator(spawnedBy))) plan.link(spawnedBy, out.taskId, String(body.title || "").slice(0, 80) || out.taskId, item);
+        return ok(out);
       }
       if (req.method === "GET" && p === "/api/inbox") return ok(harness.inbox());
       if (req.method === "POST" && p === "/api/inbox/bulk") return ok(await harness.bulk(String(body.action || ""), Array.isArray(body.ids) ? body.ids.slice(0, 500) : []));
@@ -393,6 +400,16 @@ async function handle(req, res) {
         bus.broadcast("inbox", harness.inbox());
         return ok({ decision: out });
       }
+      // A chat's task list (`bridge plan`, server/plan.js): any chat's, an orchestrator's own too.
+      const pm = req.method === "POST" && p.match(/^\/api\/tasks\/([^/]+)\/plan$/);
+      if (pm) {
+        const id = store.safeId(decodeURIComponent(pm[1]));
+        if (!id || !store.loadRun(id)) return sendJson(res, 404, { ok: false, error: "no such chat" });
+        const why = by && roster.refuse(by, id, { self: true });
+        if (why) return forbid(why);
+        const items = plan.op(id, String(body.op || ""), Array.isArray(body.args) ? body.args.map(String) : []);
+        return ok({ plan: items, lines: plan.lines(items) });
+      }
       const tm = p.match(/^\/api\/tasks\/([^/]+)(?:\/(\w+))?$/);
       if (tm) {
         const id = store.safeId(decodeURIComponent(tm[1]));
@@ -423,7 +440,6 @@ async function handle(req, res) {
             live: jobs.isRunning(id),
           });
         }
-        if (req.method === "POST" && verb === "plan") return ok({ plan: harness.plan(id, String(body.op || ""), Array.isArray(body.args) ? body.args : []) });
         if (req.method === "POST" && verb === "relaunch") {
           // A stuck worker's running turn is stopped and resumed (harness.unstick).
           await harness.relaunch(id, String(body.note || "").slice(0, 2000), { by: projects.isOrchestrator(by) ? "orchestrator" : "" });

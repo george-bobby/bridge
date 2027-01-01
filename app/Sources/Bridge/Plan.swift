@@ -1,19 +1,22 @@
 import SwiftUI
 
-// MARK: - The agent's task list
+// MARK: - The chat's task list
 //
-// What the agent said it would do and how far it got: the latest to-do list
-// it wrote (Claude's TodoWrite, Devin's todo_write, Cursor's todo tool, Codex's
-// update_plan), replayed in order so Cursor's merges land. Ticks itself as the
-// agent marks items done. Shown as a chip over the composer.
+// Every ask the chat was given and how far it got: Bridge's own list
+// (server/plan.js), fed by the agent's to-do tool (Claude's TodoWrite, Devin's
+// todo_write, Cursor's todo tool, Codex's update_plan) and `bridge plan`; an
+// orchestrator's item for a worker ticks once that worker is Done. It comes
+// with the chat's summary and ticks itself as the agent marks items done.
+// Shown as a chip over the composer.
 
 struct PlanItem: Identifiable, Hashable {
     let id: String
     let text: String
     let status: String
-    var done: Bool { status == "completed" || status == "done" }
-    var active: Bool { status == "in_progress" || status == "in-progress" || status == "active" }
-    var cancelled: Bool { status == "cancelled" || status == "canceled" }
+    var worker: String = ""
+    var done: Bool { status == "completed" }
+    var active: Bool { status == "in_progress" }
+    var cancelled: Bool { status == "cancelled" }
 }
 
 struct Plan: Equatable {
@@ -23,53 +26,13 @@ struct Plan: Equatable {
     var active: PlanItem? { items.first(where: \.active) }
     var finished: Bool { total > 0 && done == total }
     var progress: Double { total == 0 ? 0 : Double(done) / Double(total) }
-
-    static let tools: Set<String> = ["TodoWrite", "todo_write", "update_plan"]
-
-    /// Every to-do call's input in these messages, in order.
-    static func calls(_ messages: [JSON]) -> [String] {
-        messages.filter { $0["role"].string == "assistant" }.flatMap { m in
-            m["steps"].array.filter { $0["kind"].string == "tool" && tools.contains($0["name"].string) }.map { $0["raw"].string }
-        }
-    }
-
-    /// The plan as of the last of these to-do calls (server/pages.js sends
-    /// the ones before the loaded messages that still count).
-    static func replay(_ calls: [String]) -> Plan {
-        var items: [PlanItem] = []
-        for call in calls {
-            let raw = JSON.parse(text: call)
-            if raw.isNull { continue }
-            let list = raw["todos"].array.isEmpty ? raw["plan"].array : raw["todos"].array
-            let next = list.enumerated().compactMap { i, t -> PlanItem? in
-                let text = (t["content"].nonEmpty ?? t["step"].nonEmpty ?? t["title"].nonEmpty ?? t["activeForm"].string).trimmingCharacters(in: .whitespacesAndNewlines)
-                let id = t["id"].nonEmpty ?? text
-                if text.isEmpty && t["id"].nonEmpty == nil { return nil }
-                return PlanItem(id: id, text: text, status: (t["status"].nonEmpty ?? "pending").lowercased())
-            }
-            if raw["merge"].bool {
-                // Cursor updates items by id and appends new ones.
-                for n in next {
-                    if let i = items.firstIndex(where: { $0.id == n.id }) {
-                        items[i] = PlanItem(id: n.id, text: n.text.isEmpty ? items[i].text : n.text, status: n.status)
-                    } else { items.append(n) }
-                }
-            } else if !next.isEmpty || raw["todos"].isNull == false {
-                items = next
-            }
-        }
-        return Plan(items: items)
-    }
 }
 
 extension AppModel {
-    /// A list kept with `bridge plan` wins; else the agent's own to-do tool's.
+    /// The chat's task list, as its summary carries it.
     func plan(_ runId: String) -> Plan {
-        let kept = sessions.first { $0.id == runId }?.task["plan"].array ?? []
-        if !kept.isEmpty {
-            return Plan(items: kept.enumerated().map { i, t in PlanItem(id: "\(i)", text: t["text"].string, status: t["status"].nonEmpty ?? "pending") })
-        }
-        return box(runId).plan
+        let list = sessions.first { $0.id == runId }?.j["plan"].array ?? []
+        return Plan(items: list.map { PlanItem(id: $0["id"].string, text: $0["text"].string, status: $0["status"].nonEmpty ?? "pending", worker: $0["worker"].string) })
     }
 }
 

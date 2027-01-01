@@ -350,6 +350,13 @@ const routingLine = (role, sender) =>
     ? `(Bridge: Handle quick questions and decisions here. Code edits, tests, long jobs: ${BRIDGE} spawn, never subagents. Use followup for existing owners.)`
     : "";
 
+// A long message (dictated, it's often several asks in one): each goes on the chat's task list (server/plan.js).
+const ASKS_LINE = "(Bridge: list each separate ask in this message as a task-list item first.)";
+const asksLine = (sender, text) => {
+  const s = String(text || "");
+  return sender === "user" && !/^\/[\w:.-]+/.test(s) && (s.length > 280 || s.split("\n").filter((l) => l.trim()).length >= 3) ? ASKS_LINE : "";
+};
+
 /**
  * How long a resumed Claude turn waits for its MCP servers before its first
  * request (CLAUDE_CODE_MCP_STARTUP_WAIT_MS; harness `mcpWaitSec`). A headless
@@ -496,6 +503,7 @@ module.exports = {
   MCP_OFF,
   mcpLabel,
   routingLine,
+  asksLine,
   mcpWaitMs,
   sessionEnv,
   terminalCommand,
