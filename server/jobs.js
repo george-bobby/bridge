@@ -76,7 +76,7 @@ const { readJson, writeJson } = require("./text");
 const versions = require("./versions");
 const adaptive = require("./adaptive");
 const { events, pending, running, isRunning, reserved, retrying, awaitAgent, reserve, runningIds, activeTurns, sessionPids, activity, turns, awaitingIds, announceStart, waitingIds, pendingPermissions, liveAsks, pendingCount, briefingImport } = require("./live");
-const { ROOT, BRIDGE, WORKTREES, workingMode, startMode, agentMode, resolveWorkdir, permissionArgs, tuneOf, modeLine, roleOf, mcpPolicy, sessionSettings, guardCommand, fill, projectOf, systemPrompt, relayLine, relayOf, orchestratorRoster, rosterRows, lead, MCP_OFF, mcpLabel, routingLine, asksLine, mcpWaitMs, sessionEnv, terminalCommand } = require("./session");
+const { ROOT, BRIDGE, WORKTREES, workingMode, startMode, agentMode, resolveWorkdir, permissionArgs, tuneOf, modeLine, roleOf, mcpPolicy, codexMcpOff, sessionSettings, guardCommand, fill, projectOf, systemPrompt, relayLine, relayOf, orchestratorRoster, rosterRows, lead, MCP_OFF, mcpLabel, routingLine, asksLine, mcpWaitMs, sessionEnv, terminalCommand } = require("./session");
 const { wire, writeLine, addLiveStep, flushLive } = require("./stream");
 
 /* ------------------------------------------------------------------ launch */
@@ -243,7 +243,7 @@ function launch(run, { prompt: ask, kind, config, label, sender }) {
   // while the agent boots: its prompt waits for it (a few hundred ms at most).
   const gate = role === "orchestrator" || kind === "compact" ? Promise.resolve(null) : checkpointTurn(run.runId, reply.id, workdir);
 
-  if (agent !== "claude") return launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, role, sysFile, gate });
+  if (agent !== "claude") return launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, role, sysFile, gate, config });
 
   // A .js agent (the test stub) runs under this node directly: going through
   // `#!/usr/bin/env node` can land on a version-manager shim (mise), and the
@@ -318,7 +318,7 @@ function checkpointTurn(runId, msgId, dir) {
  * get them at the top of their first prompt instead, followed by a handoff
  * briefing when another agent worked on the session before.
  */
-function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, role, sysFile, gate }) {
+function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, role, sysFile, gate, config }) {
   const sessions = run.agentSessions || {};
   const sessionId = sessions[agent] || "";
   let instructions = "";
@@ -335,8 +335,9 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
     memoryDir = memory.dirOf(projects.of(run, tasks.readMeta(run.runId) || {}));
     fs.mkdirSync(path.join(memoryDir, ".proposed"), { recursive: true });
   } catch {}
-  // Codex takes the guard per process; Cursor and Devin read theirs from their files (home.js guardHooks).
-  const turn = { workdir, sessionId, permissionMode: opts.permissionMode, model: tuned.model, effort: agent === "codex" ? tuned.effort : "", tier: tuned.tier, window: agent === "codex" ? tuned.window : 0, memoryDir, taskDir: dir, compact: kind === "compact", guard: agent === "codex" ? guardCommand("codex") : "" };
+  // Codex takes the guard and a role's MCP pick per process; Cursor and Devin read the guard from their files (home.js guardHooks), Cursor headless loads every MCP server it's given, and Devin's ACP only adds.
+  const mcpOff = agent === "codex" ? codexMcpOff(mcpPolicy(role, config, projectOf(run)), workdir) : [];
+  const turn = { workdir, sessionId, permissionMode: opts.permissionMode, model: tuned.model, effort: agent === "codex" ? tuned.effort : "", tier: tuned.tier, window: agent === "codex" ? tuned.window : 0, memoryDir, taskDir: dir, compact: kind === "compact", guard: agent === "codex" ? guardCommand("codex") : "", mcpOff };
   const cmd = agents.command(agent, turn);
   const child = spawn(cmd.bin, cmd.args, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: { ...sessionEnv(run, role, workdir), ...cmd.env } });
 

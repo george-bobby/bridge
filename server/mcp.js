@@ -787,6 +787,22 @@ async function codexMissed(names) {
   return data;
 }
 
+/**
+ * The servers Codex's own files name for `dir` (~/.codex/config.toml, then the
+ * repo's .codex/config.toml), read at once: what a role's pick turns off at a
+ * Codex session's launch (session.js `codexMcpOff`). A plugin's servers aren't
+ * in them, so a pick leaves those on.
+ */
+function codexNames(dir) {
+  const names = new Set();
+  for (const file of [codexFile(), dir ? path.join(dir, ".codex", "config.toml") : ""]) {
+    try {
+      if (file) for (const n of Object.keys(require("./toml").parse(fs.readFileSync(file, "utf8")).mcp_servers || {})) names.add(n);
+    } catch {}
+  }
+  return [...names];
+}
+
 async function codexEntries(dir, { refresh = false } = {}) {
   const list = await codexList(dir, { refresh });
   const text = fs.existsSync(codexFile()) ? fs.readFileSync(codexFile(), "utf8") : "";
@@ -1478,4 +1494,4 @@ async function test(agent, name, { dir } = {}) {
   return { server: row };
 }
 
-module.exports = { list, all, tools, save, remove, setEnabled, login, test, invalidate, handshake, normalize, codexEdit, tomlPath, fromForm, keyOf, toolTokens };
+module.exports = { codexNames, list, all, tools, save, remove, setEnabled, login, test, invalidate, handshake, normalize, codexEdit, tomlPath, fromForm, keyOf, toolTokens };

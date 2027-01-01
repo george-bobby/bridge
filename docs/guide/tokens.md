@@ -21,7 +21,7 @@ A session sends the tool names of every MCP server it loads with every call, so 
 - **Orchestrator**: none by default. It delegates, so work that needs a server goes to a worker.
 - **Workers**: all by default.
 
-Pick All, None or only the servers you tick. This applies to Claude Code sessions, from their next turn. The servers themselves (add, edit, turn off per project) are in Settings › Servers.
+Pick All, None or only the servers you tick. This applies to Claude Code and Codex sessions, from their next turn; the list shows both agents' servers. Cursor and Devin load all of theirs: neither can leave a server out of one session. A Codex server that comes from a Codex plugin stays on. The servers themselves (add, edit, turn off per project) are in Settings › Servers.
 
 A project can load its own set instead (Project settings, the gear by a project in the sidebar). To keep a huge server (say a company gateway with a thousand tools) out of every project but the ones that use it, untick it here and tick it in those projects, or leave it here and pick a set without it in the others. The count is of tool names only; servers that send instructions cost more.
 
