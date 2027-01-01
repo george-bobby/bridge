@@ -300,7 +300,7 @@ function mergeRefusal(on, { pr } = {}) {
 /** The orchestrator's relay line: one, the same until relay flips (cache-friendly). */
 function line(on, { user = "the user" } = {}) {
   return on
-    ? `Relay is on: every worker in this project reports to you, not ${user}, the ones ${user} starts too. Run them: settle their questions (\`decide\`, the option you'd recommend), merge green PRs (\`merge <id>\`, which archives the chat); Bridge relaunches lost ones, decides their prompts but Slack posts (${user} approves those) and logs it in ${user}'s Activity. Tell ${user} only what needs them.`
+    ? `Relay is on: every worker in this project reports to you, not ${user}, the ones ${user} starts too. Run them: settle their questions (\`decide\`, the option you'd recommend), merge green PRs (\`merge <id>\`); Bridge relaunches lost ones, decides their prompts but Slack posts (${user} approves those) and logs it in ${user}'s Activity. Tell ${user} only what needs them.`
     : `Relay is off: workers' outcomes go to ${user}'s Inbox, not to you.`;
 }
 

@@ -403,7 +403,7 @@ async function main() {
     case "merge": {
       if (!pos[0]) die("merge <id>");
       const out = await call("POST", `/api/tasks/${encodeURIComponent(pos[0])}/merge`, { by: BY });
-      console.log(`merged ${out.url}${out.archived ? "; chat archived" : ""}`);
+      console.log(`merged ${out.url}`);
       return;
     }
     default:
