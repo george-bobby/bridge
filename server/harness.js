@@ -612,7 +612,7 @@ async function onJobEnd(e) {
 
   const changedThisTurn = r && r.hash !== reportHashBefore;
   if (r && r.hash !== meta.reportHash) {
-    tasks.writeMeta(runId, { reportHash: r.hash, nudged: false });
+    tasks.writeMeta(runId, { reportHash: r.hash, nudged: false, failedTasks: left.map((t) => t.id) });
     outcome(runId, "report", { parsed: r.parsed, failed: left });
   } else if (later) {
     // It waits on your answer: no nudge (a turn of its own would move past it).
