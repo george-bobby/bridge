@@ -95,7 +95,7 @@ test("every chat runs in its model's largest window (Claude's [1m], Codex's long
   assert.equal(flag(s, "--model"), "opus");
   assert.equal(JSON.parse(flag(s, "--settings")).autoCompactWindow, 200000, "the standard window compacts before 200k");
   assert.equal((await replies(small.taskId)).at(-1).contextWindow, 200000, "and the meter reads 200k");
-  assert.deepEqual(argvOf(codex.taskId)[0], ["app-server", "-c", "model_context_window=872000"]);
+  assert.deepEqual(argvOf(codex.taskId)[0].slice(0, 3), ["app-server", "-c", "model_context_window=872000"], "then the guard's hook");
   assert.equal(flag(argvOf(devin.taskId)[0], "--model"), "glm-5-2-1m");
   for (const t of [big, small, codex, devin]) await api("POST", `/api/runs/${t.taskId}/archive`, {});
 });
