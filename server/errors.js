@@ -61,8 +61,8 @@ const SHAPES = [
 ];
 const HEADER = /\b((?:proxy-)?authorization|cookie|set-cookie|x-api-key)(["']?\s*[:=]\s*)[^\n]*/gi;
 const SCHEME = /\b(bearer|basic)\s+[\w.~+/=-]{6,}/gi;
-// A quoted value runs to its closing quote (spaces and escapes included), a bare one to a delimiter.
-const PAIR = /\b([\w-]*(?:token|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key|credential)[\w-]*)(["']?\s*[:=]\s*)("(?:[^"\\\n]|\\.)*"?|'(?:[^'\\\n]|\\.)*'?|[^\s"'&,;)}\]]+)/gi;
+// A quoted value runs to its closing quote (spaces, escapes and newlines included) or, unclosed, to the line's end; a bare one to a delimiter.
+const PAIR = /\b([\w-]*(?:token|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key|credential)[\w-]*)(["']?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|"(?:[^"\\\n]|\\.)*|'(?:[^'\\\n]|\\.)*|[^\s"'&,;)}\]]+)/gi;
 const USERINFO = /(\w+:\/\/)[^\s/@:]+:[^\s/@]+@/g;
 const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|API_KEY|_KEY)$/i;
 
