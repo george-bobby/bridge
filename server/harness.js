@@ -556,7 +556,7 @@ async function onJobEnd(e) {
     // Nothing queued behind it, so every relay turn has run: what relay held for it and it left is yours.
     if (!jobs.drain(runId) && role === "orchestrator") {
       // Its task list after your message: the items no worker owns, checked once.
-      const run = result && !failed && why !== "stopped" ? store.loadRun(runId) : null;
+      const run = result && !failed && why !== "stopped" && mode !== "plan" ? store.loadRun(runId) : null;
       const key = run ? checkKey(run, msgId, null) : "";
       const items = key ? plan.view(runId) : [];
       const open = key && plan.read(runId).checked !== key ? plan.open(items) : [];
@@ -605,7 +605,9 @@ async function onJobEnd(e) {
   // One check turn before the turn's end stands: a ready report with something
   // it started that failed or was cut off (once per task, started.unchecked),
   // or task-list items still open after your message or a ready report (once each).
-  const run = !later && result && !failed ? store.loadRun(runId) : null;
+  // Not while it waits on you: a plan to approve, or a report that asks.
+  const waits = mode === "plan" || (!!r && ["needs-input", "blocked"].includes(r.parsed.status));
+  const run = !later && !waits && result && !failed ? store.loadRun(runId) : null;
   const left = run && r ? whatStarted.unchecked(run, meta.checkFrom || e.startedAt) : [];
   const seen = new Set(meta.checkedTasks || []);
   const ready = !!r && READY.has(r.parsed.status);
