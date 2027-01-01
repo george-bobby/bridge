@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// How a message goes out while a turn runs (server jobs.steer / queue / interrupt):
 /// ↩ steers it into the running turn, ⌘↩ queues it for after, ⌥↩ stops the
@@ -278,7 +279,15 @@ final class QueuePick: ObservableObject {
     @Published var dragging: [String] = []
     @Published var over = ""
 
-    static let prefix = "bridge-queue:"
+    /// A drag's rows, as `queueRows` and only to this process: only the strip takes it, never the composer or a pane.
+    static func provider(_ ids: [String]) -> NSItemProvider {
+        let p = NSItemProvider()
+        p.registerDataRepresentation(forTypeIdentifier: UTType.queueRows.identifier, visibility: .ownProcess) { done in
+            done(Data(ids.joined(separator: ",").utf8), nil)
+            return nil
+        }
+        return p
+    }
 
     /// A click on a row: alone it selects just that row (or clears it), ⌘ adds
     /// or removes it, ⇧ selects the range from the last one clicked.
@@ -304,6 +313,34 @@ final class QueuePick: ObservableObject {
         let rest = order.filter { !set.contains($0) }
         let slot = order.prefix(at).filter { !set.contains($0) }.count
         return Array(rest.prefix(slot)) + order.filter(set.contains) + rest.dropFirst(slot)
+    }
+}
+
+extension UTType {
+    /// A declared type no other drop target in Bridge takes (the composer reads text, files and URLs, a pane a string):
+    /// one of the app's own, undeclared in Launch Services, never reaches the drag pasteboard.
+    static let queueRows = UTType.propertyList
+}
+
+/// A drop on a queue row: the rows being dragged (`QueuePick.dragging`, this
+/// process's own drag) take this row's place, landing after it when they come from above.
+struct QueueDrop: DropDelegate {
+    let id: String
+    let order: [String]
+    let pick: QueuePick
+    let reorder: ([String]) -> Void
+
+    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [.queueRows]) && !pick.dragging.isEmpty }
+    func dropEntered(info: DropInfo) { pick.over = id }
+    func dropExited(info: DropInfo) { if pick.over == id { pick.over = "" } }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let moved = pick.dragging.filter(order.contains)
+        defer { pick.dragging = []; pick.over = "" }
+        guard let at = order.firstIndex(of: id), let from = moved.first.flatMap(order.firstIndex), !moved.contains(id) else { return false }
+        reorder(QueuePick.move(order, moved, to: from < at ? at + 1 : at))
+        return true
     }
 }
 
@@ -349,9 +386,7 @@ struct QueueRow: View {
             if drop != nil { Rectangle().fill(T.accent).frame(height: 2).padding(.leading, 12.z) }
         }
         .hoverBox(hover)
-        .dropDestination(for: String.self) { ids, _ in land(ids.first) } isTargeted: { on in
-            if on { pick.over = id } else if pick.over == id { pick.over = "" }
-        }
+        .onDrop(of: [.queueRows], delegate: QueueDrop(id: id, order: order, pick: pick) { reorder($0) })
     }
 
     /// The drag handle with several queued (the selection moves with it), else the queue's arrow.
@@ -363,7 +398,7 @@ struct QueueRow: View {
                 .help("Drag to reorder")
                 .onDrag {
                     pick.dragging = pick.moving(id, in: order)
-                    return NSItemProvider(object: (QueuePick.prefix + pick.dragging.joined(separator: ",")) as NSString)
+                    return QueuePick.provider(pick.dragging)
                 }
         } else {
             Image(systemName: "arrow.turn.down.right").font(T.ui(10.5)).foregroundStyle(T.text3).padding(.top, 3.z)
@@ -400,15 +435,6 @@ struct QueueRow: View {
         guard pick.over == id, !pick.dragging.isEmpty, !pick.dragging.contains(id), let at = order.firstIndex(of: id),
               let from = order.firstIndex(of: pick.dragging[0]) else { return nil }
         return from < at
-    }
-
-    func land(_ payload: String?) -> Bool {
-        defer { pick.dragging = []; pick.over = "" }
-        guard let payload, payload.hasPrefix(QueuePick.prefix), let at = order.firstIndex(of: id) else { return false }
-        let moved = payload.dropFirst(QueuePick.prefix.count).split(separator: ",").map(String.init).filter(order.contains)
-        guard let from = moved.first.flatMap(order.firstIndex), !moved.contains(id) else { return false }
-        reorder(QueuePick.move(order, moved, to: from < at ? at + 1 : at))
-        return true
     }
 
     func reorder(_ next: [String]) { Task { await model.reorderQueued(runId, next) } }
