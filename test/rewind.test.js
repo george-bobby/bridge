@@ -33,6 +33,7 @@ const ENV = {
   ...process.env,
   BRIDGE_DATA_DIR: DATA,
   CLAUDE_BIN: STUB,
+  CODEX_BIN: STUB,
   BRIDGE_PORT: String(PORT),
   BRIDGE_ENV_FILE: path.join(tmp, "none.env"),
   SLACK_USER_NAME: "Alex",
@@ -282,6 +283,42 @@ test("fork: a worker carried on in a worktree of its own, from now or from an ea
   const clean = await api("POST", `/api/tasks/${then.taskId}/cleanup`, { force: true });
   assert.equal(clean.ok, true, clean.error);
   assert.equal(git(["for-each-ref", `refs/bridge/${then.taskId}/`]), "", "cleanup drops a chat's checkpoints");
+});
+
+test("Codex retries and forks from its own thread: a fork of it through the turn kept, not a briefing", async () => {
+  const t = await api("POST", "/api/tasks", { repo: REPO, title: "codex retry", brief: "Say hi.\nstub:report=ready-for-review", opts: { agent: "codex" } });
+  assert.equal(t.ok, true, t.error);
+  await waitFor(idle(t.taskId), 15000, "first turn");
+  await api("POST", `/api/runs/${t.taskId}/followup`, { text: "Once more." });
+  await waitFor(async () => replies(await runOf(t.taskId)).length === 2 && idle(t.taskId)(), 15000, "second turn");
+  let run = await runOf(t.taskId);
+  const [one, two] = replies(run);
+  assert.ok(one.session && one.turnId, "a Codex reply says its thread and turn");
+  const ask = run.messages.filter((m) => m.role === "user").pop();
+  const out = await api("POST", `/api/runs/${t.taskId}/retry`, { message: ask.id });
+  assert.equal(out.ok, true, out.error);
+  await waitFor(async () => replies(await runOf(t.taskId)).length === 2 && idle(t.taskId)(), 15000, "retried turn");
+  const forked = stubLines(t.taskId).filter((l) => l.rpc === "thread/fork");
+  assert.equal(forked.length, 1);
+  assert.deepEqual([forked[0].params.threadId, forked[0].params.lastTurnId], [one.session, one.turnId], "its thread, through the reply kept");
+  run = await runOf(t.taskId);
+  assert.ok(!run.resumeAt, "the copy exists once Codex made it");
+  assert.equal(run.agentSessions.codex, `${one.session}~${one.turnId}`, "later turns resume the copy");
+  const prompt = stubLines(t.taskId).filter((l) => typeof l.prompt === "string").pop().prompt;
+  assert.doesNotMatch(prompt, /Earlier in this session/, "no briefing: the thread has it all");
+  assert.doesNotMatch(prompt, /<instructions>/, "nor the instructions, which its first turn had");
+
+  // A fork of the chat carries on from the thread as it is now.
+  const f = await api("POST", `/api/runs/${t.taskId}/fork`, {});
+  assert.equal(f.ok, true, f.error);
+  const now = replies(await runOf(t.taskId)).at(-1);
+  assert.deepEqual((await runOf(f.taskId)).resumeAt, { agent: "codex", from: now.session, at: now.turnId, note: (await runOf(f.taskId)).resumeAt.note });
+  await api("POST", `/api/runs/${f.taskId}/followup`, { text: "Carry on." });
+  await waitFor(idle(f.taskId), 15000, "fork's first turn");
+  const fp = stubLines(f.taskId).filter((l) => l.rpc === "thread/fork").pop();
+  assert.deepEqual([fp.params.threadId, fp.params.lastTurnId], [now.session, now.turnId]);
+  assert.match(stubLines(f.taskId).filter((l) => typeof l.prompt === "string").pop().prompt, new RegExp(`fork of ${t.taskId}`));
+  assert.ok(two);
 });
 
 test("resume: a turn that died partway carries on; nothing rewinds while a turn runs", async () => {

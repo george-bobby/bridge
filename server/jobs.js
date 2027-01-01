@@ -118,7 +118,9 @@ function launch(run, { prompt: ask, kind, config, label, sender }) {
   // A retry or a fork carries on from a reply partway through: a copy of the
   // session that produced it, cut there (rewind.rewindSession).
   // Each try gets its own copy: one that failed before answering may exist.
-  const fork = agentHere === "claude" && run.resumeAt ? run.resumeAt : null;
+  const fork = agentHere === "claude" && run.resumeAt && !run.resumeAt.agent ? run.resumeAt : null;
+  // Codex's: a fork of the thread through the turn kept (the adapter's thread/fork).
+  const codexFork = agentHere === "codex" && run.resumeAt && run.resumeAt.agent === "codex" ? run.resumeAt : null;
   const fresh = !fork && agentHere === "claude" && (!run.sessionId || !claudeBefore);
   if (fresh || fork) run.sessionId = crypto.randomUUID();
 
@@ -134,7 +136,7 @@ function launch(run, { prompt: ask, kind, config, label, sender }) {
   const brief = kind === "compact" ? "" : compacted || agents.handoff(run, agent, { meta: tasks.readMeta(run.runId) || {}, report, ask: kind === "followup" ? ask : "" });
   if (adaptiveChoice) store.appendMessage(run, { role: "event", phase: "agent", text: adaptive.event(adaptiveChoice) });
   if (brief && !compacted) store.appendMessage(run, { role: "event", phase: "handoff", text: `Handed over to **${agents.AGENTS[agent].label}** with a briefing of the session so far` });
-  let prompt = lead(lead(lead(turnPrompt, kind === "compact" ? "" : asksLine(sender, ask)), brief), fork && kind !== "compact" ? fork.note : "");
+  let prompt = lead(lead(lead(turnPrompt, kind === "compact" ? "" : asksLine(sender, ask)), brief), (fork || codexFork) && kind !== "compact" ? (fork || codexFork).note : "");
   // A chat imported from an agent's own history resumes a session Bridge
   // never set up, and a resumed session keeps the system prompt it started
   // with: its first turn here carries Bridge's instructions inline.
@@ -250,7 +252,7 @@ function launch(run, { prompt: ask, kind, config, label, sender }) {
   // while the agent boots: its prompt waits for it (a few hundred ms at most).
   const gate = role === "orchestrator" || kind === "compact" ? Promise.resolve(null) : checkpointTurn(run.runId, reply.id, workdir);
 
-  if (agent !== "claude") return launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, role, sysFile, gate, config });
+  if (agent !== "claude") return launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, role, sysFile, gate, config, fork: codexFork });
 
   // A .js agent (the test stub) runs under this node directly: going through
   // `#!/usr/bin/env node` can land on a version-manager shim (mise), and the
@@ -325,11 +327,12 @@ function checkpointTurn(runId, msgId, dir) {
  * get them at the top of their first prompt instead, followed by a handoff
  * briefing when another agent worked on the session before.
  */
-function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, role, sysFile, gate, config }) {
+function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, role, sysFile, gate, config, fork = null }) {
   const sessions = run.agentSessions || {};
   const sessionId = sessions[agent] || "";
   let instructions = "";
-  if (!sessionId && sysFile) {
+  // A fork's copy carries the instructions its first turn had.
+  if (!sessionId && !fork && sysFile) {
     try {
       instructions = fs.readFileSync(sysFile, "utf8");
     } catch {}
@@ -344,7 +347,7 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
   } catch {}
   // Codex takes the guard and a role's MCP pick per process; Cursor and Devin read the guard from their files (home.js guardHooks), Cursor headless loads every MCP server it's given, and Devin's ACP only adds.
   const mcpOff = agent === "codex" ? codexMcpOff(mcpPolicy(role, config, projectOf(run)), workdir) : [];
-  const turn = { workdir, sessionId, permissionMode: opts.permissionMode, model: tuned.model, effort: agent === "codex" ? tuned.effort : "", tier: tuned.tier, window: agent === "codex" ? tuned.window : 0, memoryDir, taskDir: dir, compact: kind === "compact", guard: agent === "codex" ? guardCommand("codex") : "", mcpOff };
+  const turn = { workdir, sessionId, permissionMode: opts.permissionMode, model: tuned.model, effort: agent === "codex" ? tuned.effort : "", tier: tuned.tier, window: agent === "codex" ? tuned.window : 0, memoryDir, taskDir: dir, compact: kind === "compact", guard: agent === "codex" ? guardCommand("codex") : "", mcpOff, fork: fork && kind !== "compact" ? { from: fork.from, at: fork.at } : null };
   const cmd = agents.command(agent, turn);
   const child = spawn(cmd.bin, cmd.args, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: { ...sessionEnv(run, role, workdir), ...cmd.env } });
 

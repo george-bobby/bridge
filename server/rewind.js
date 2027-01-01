@@ -29,7 +29,9 @@ const checkoutOf = (run) => (tasks.readMeta(run.runId) || {}).worktree || jobs.r
 /**
  * Point a chat's agent sessions at its first `cut` messages, all it keeps.
  * Claude carries on from a copy of the session that wrote the last reply
- * kept, cut at that reply (`run.resumeAt`, jobs.launch); the other agents,
+ * kept, cut at that reply (`run.resumeAt`, jobs.launch), and Codex from a fork
+ * of its thread through that reply's turn (`agent: "codex"`); Cursor and Devin,
+ * which can't cut a session, the rest,
  * and a reply from before Bridge recorded where to cut, start a fresh session
  * from a briefing of what's kept. Only an automatic retry of a turn that
  * failed before doing anything can carry on in its original session.
@@ -39,18 +41,23 @@ function rewindSession(run, cut, { config = store.readConfig(), note = "", autom
   const kept = run.messages.slice(0, cut);
   const last = [...kept].reverse().find((m) => worked(m) && m.agent === "claude");
   const agent = store.jobOpts(config, run).agent || "claude";
+  // Codex's, when its reply is the last kept and says its thread and turn: a fork of that thread through that turn.
+  const lastWorked = [...kept].reverse().find(worked);
+  const codex = agent === "codex" && lastWorked && lastWorked.agent === "codex" && lastWorked.session && lastWorked.turnId ? lastWorked : null;
   const did = (m) => m.role === "assistant" && (m.state === "done" || (m.steps || []).length);
   if (automatic && agent !== "claude" && (run.agentSessions || {})[agent] && !run.messages.slice(cut).some(did)) return;
   run.agentSessions = {};
   delete run.compactBrief;
   delete run.resumeAt;
   run.sessionId = null;
-  if (last && last.uuid && last.session) {
+  if (codex) run.resumeAt = { agent: "codex", from: codex.session, at: codex.turnId, ...(note ? { note } : {}) };
+  else if (last && last.uuid && last.session) {
     run.resumeAt = { from: last.session, at: last.uuid, ...(note ? { note } : {}) };
     run.sessionId = crypto.randomUUID();
   }
   if (run.imported && !kept.some((m) => m.role === "assistant" && m.kind && m.kind !== "imported")) run.imported = { ...run.imported, briefed: false };
-  if ((agent !== "claude" || !run.resumeAt) && kept.some(worked)) {
+  const native = run.resumeAt && (run.resumeAt.agent || "claude") === agent;
+  if (!native && kept.some(worked)) {
     const has = tasks.exists(run.runId);
     const text = require("./agents").briefing(
       { ...run, messages: kept },
