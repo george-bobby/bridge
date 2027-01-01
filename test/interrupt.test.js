@@ -75,7 +75,7 @@ test("a message never jumps the queue, even when nothing runs to drain it", asyn
   assert.equal(r.queued, false, "it goes, with the older one ahead of it");
   const users = async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").map((m) => m.text).slice(1);
   await waitFor(async () => (await users()).length, 10000, "the queue moves");
-  assert.deepEqual(await users(), ["[from Alex]\nolder\n\n---\n\n[from Alex]\nnewer"], "the older one first, the newer with it");
+  assert.deepEqual(await users(), ["older\n\nnewer"], "the older one first, the newer with it");
   // A send with no mode waits its turn too.
   assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "newest" })).queued, true);
   assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => q.text), ["newest"]);

@@ -26,8 +26,9 @@ test("queued messages: listed, edited, removed, then all go as one turn", async 
   release(t.taskId);
   await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").length > 1, 30000, "delivered");
   await waitFor(idle(t.taskId), 15000, "idle");
-  const users = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").map((m) => m.text).slice(1);
-  assert.deepEqual(users, ["[from Alex]\nsecond, edited\n\n---\n\n[from Alex]\nthird queued"], "one turn, in order, the removed one never sent");
+  const users = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").slice(1);
+  assert.deepEqual(users.map((m) => m.parts.map((p) => p.text)), [["second, edited", "third queued"]], "one turn, in order, the removed one never sent");
+  assert.equal(stubLines(t.taskId).filter((l) => typeof l.prompt === "string").pop().prompt, "[from Alex]\nsecond, edited\n\n---\n\n[from Alex]\nthird queued");
 });
 
 test("three queued follow-ups start one turn, once the turn before has ended; yours and the orchestrator's each say who sent them", async () => {
@@ -49,7 +50,26 @@ test("three queued follow-ups start one turn, once the turn before has ended; yo
   assert.equal(starts.length, 2, "the turn, then one for all three");
   assert.ok(starts[1].at >= exitOf(starts[0]).at, "after the turn before had exited");
   const prompts = lines.filter((l) => l.prompt != null).slice(1).map((l) => l.prompt);
-  assert.deepEqual(prompts, ["[from Alex]\nfirst queued\n\n---\n\n[from the orchestrator]\nfrom the lead\n\n---\n\n[from Alex]\nthird queued"]);
+  const joined = "[from Alex]\nfirst queued\n\n---\n\n[from the orchestrator]\nfrom the lead\n\n---\n\n[from Alex]\nthird queued";
+  assert.deepEqual(prompts, [joined]);
+  // Stored apart, in order: what you said is the message's text, the lead's note a part of its own.
+  const turn = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").pop();
+  assert.equal(turn.text, "first queued\n\nthird queued");
+  assert.deepEqual(turn.parts.map((p) => [p.role, p.text, p.by ? "orchestrator" : "you"]), [["user", "first queued", "you"], ["user", "from the lead", "orchestrator"], ["user", "third queued", "you"]]);
+  // A retry sends the agent all of it again, and keeps the parts.
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/retry`, { message: turn.id })).started, true);
+  await waitFor(async () => stubLines(t.taskId).filter((l) => l.prompt != null).length > 2, 15000, "retried");
+  await waitFor(idle(t.taskId), 15000, "idle again");
+  assert.equal(stubLines(t.taskId).filter((l) => l.prompt != null).pop().prompt, joined);
+  assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").pop().parts.map((p) => p.text), ["first queued", "from the lead", "third queued"]);
+});
+
+test("a harness note queued with your message is stored as its own part; the agent gets both", () => {
+  const store = require("../server/store");
+  const parts = [{ role: "relay", text: "[harness] OUTCOME report · task t-1" }, { role: "user", text: "mine" }];
+  assert.deepEqual(store.promptMessage({ role: "user", text: "joined", parts }), { role: "user", text: "mine", parts });
+  assert.deepEqual(store.promptMessage({ role: "relay", text: "a", parts: [parts[0], { role: "harness", text: "b" }] }).text, "[harness] OUTCOME report · task t-1");
+  assert.deepEqual(store.promptMessage({ role: "user", text: "alone", schedule: "s1" }), { role: "user", text: "alone", schedule: "s1" });
 });
 
 test("an orchestrator replaces or withdraws only its own queued follow-up, logged; a long one sent on stdin arrives intact", async () => {

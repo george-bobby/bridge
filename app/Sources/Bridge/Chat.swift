@@ -500,6 +500,7 @@ struct MessageView: View, Equatable {
                 ReplyVersions(current: m, runId: runId, last: last, full: full).id(m["id"].string)
             }
         case "event": EventLine(m: m)
+        case _ where m["parts"].array.count > 1: MergedTurn(m: m, who: who, channel: channel, runId: runId)
         case "relay", "harness": HarnessMessage(m: m)
         default: UserMessage(m: m, who: who, channel: channel, runId: runId)
         }
@@ -533,22 +534,20 @@ struct UserMessage: View {
     let who: String
     let channel: String
     var runId = ""
+    /// One of your parts of a turn that carried several (MergedTurn): its text, and whether it leads with the head.
+    var part: String? = nil
+    var head = true
     @StateObject private var hover = Box(false)
     var body: some View {
         let role = m["role"].string
         let fromSlack = role == "slack"
         let name = fromSlack ? (m["who"].nonEmpty ?? (who.isEmpty ? nil : who) ?? "Slack") : "You"
-        let raw = fromSlack ? Session.plain(m["text"].string) : m["text"].string
+        let raw = fromSlack ? Session.plain(m["text"].string) : part ?? m["text"].string
         let (text, files) = fromSlack ? (raw, []) : Attachment.split(raw)
         HStack(alignment: .top, spacing: 14.z) {
-            Avatar(name: name, size: 28)
+            if head { Avatar(name: name, size: 28) } else { Color.clear.frame(width: 28.z, height: 1) }
             VStack(alignment: .leading, spacing: 6.z) {
-                MessageHead(name: name, detail: fromSlack ? (channel.isEmpty ? "Slack" : "in \(channel)") : m["schedule"].isNull ? "" : "Scheduled", ts: m["ts"].double)
-                    .frame(maxWidth: .infinity, minHeight: 18.z, maxHeight: 18.z, alignment: .leading)
-                    .overlay(alignment: .trailing) {
-                        // A compaction's prompt has nothing to redo.
-                        if hover.v && role == "user" && !m["queued"].bool && !runId.isEmpty && !raw.hasPrefix("/compact") { RewindButtons(runId: runId, message: m["id"].string, retry: true).transition(.opacity) }
-                    }
+                if head { messageHead(name: name, role: role, fromSlack: fromSlack, raw: raw) }
                 if !text.isEmpty { MarkdownText(text: text) }
                 if !files.isEmpty { MessageFiles(files: files) }
                 if m["queued"].bool { Chip(text: "Queued", icon: "clock") }
@@ -557,6 +556,39 @@ struct UserMessage: View {
         }
         .contentShape(Rectangle())
         .hoverBox(hover)
+    }
+
+    func messageHead(name: String, role: String, fromSlack: Bool, raw: String) -> some View {
+                MessageHead(name: name, detail: fromSlack ? (channel.isEmpty ? "Slack" : "in \(channel)") : m["schedule"].isNull ? "" : "Scheduled", ts: m["ts"].double)
+                    .frame(maxWidth: .infinity, minHeight: 18.z, maxHeight: 18.z, alignment: .leading)
+                    .overlay(alignment: .trailing) {
+                        // A compaction's prompt has nothing to redo.
+                        if hover.v && role == "user" && !m["queued"].bool && !runId.isEmpty && !raw.hasPrefix("/compact") { RewindButtons(runId: runId, message: m["id"].string, retry: true).transition(.opacity) }
+                    }
+    }
+}
+
+/// A turn that carried several queued parts (server/store.js promptMessage):
+/// what you said as your message, Bridge's and the orchestrator's notes each
+/// a quieter card, in the order they were sent. The agent got them as one.
+struct MergedTurn: View {
+    let m: JSON
+    let who: String
+    let channel: String
+    let runId: String
+    static func mine(_ p: JSON) -> Bool { p["role"].string == "user" && p["by"].string.isEmpty }
+    var body: some View {
+        let parts = m["parts"].array
+        let lead = parts.firstIndex(where: Self.mine)
+        VStack(alignment: .leading, spacing: 10.z) {
+            ForEach(Array(parts.enumerated()), id: \.offset) { i, p in
+                if Self.mine(p) {
+                    UserMessage(m: m, who: who, channel: channel, runId: runId, part: p["text"].string, head: i == lead)
+                } else {
+                    HarnessMessage(m: m, part: p)
+                }
+            }
+        }
     }
 }
 
@@ -988,23 +1020,47 @@ struct EventLine: View {
 
 struct HarnessMessage: View {
     let m: JSON
+    /// A part of a turn that carried several (MergedTurn): Bridge's or the
+    /// orchestrator's, under your message's time. A long one folds to its first line.
+    var part: JSON? = nil
+    @StateObject private var open = Box(false)
+    var raw: String { (part ?? m)["text"].string }
+    var text: String { raw.replacingOccurrences(of: #"^\[harness\]\s*"#, with: "", options: .regularExpression) }
+    var fromOrchestrator: Bool { part?["by"].nonEmpty != nil }
     /// What relay settled for the session (an answer, an approved plan) reads as relay's.
-    var relay: Bool { m["text"].string.hasPrefix("[harness] Relay is on") }
+    var relay: Bool { raw.hasPrefix("[harness] Relay is on") }
+    var folds: Bool { part != nil && (text.contains("\n") || text.count > 140) }
+    var summary: String { text.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? "" }
     var body: some View {
         VStack(alignment: .leading, spacing: 6.z) {
-            HStack(spacing: 6.z) {
-                Image(systemName: relay ? "arrow.triangle.swap" : "arrow.triangle.turn.up.right.diamond").font(T.ui(10.5))
-                Text(relay ? "Relay" : "Bridge").font(T.ui(11.5, .medium))
-                Spacer()
-                Text(Fmt.clock(m["ts"].double)).font(T.ui(11))
+            if folds {
+                Button { withAnimation(M.snappy) { open.v.toggle() } } label: { head }.buttonStyle(.plain)
+            } else {
+                head
             }
-            .foregroundStyle(T.text3)
-            MarkdownText(text: m["text"].string.replacingOccurrences(of: #"^\[harness\]\s*"#, with: "", options: .regularExpression), size: 12.5, color: NT.text2)
+            if !folds || open.v {
+                MarkdownText(text: text, size: 12.5, color: NT.text2).transition(.opacity)
+            }
         }
-        .padding(12.z)
+        .padding(part == nil ? 12.z : 10.z)
         .background(RoundedRectangle(cornerRadius: 8.z).fill(T.raised.opacity(0.4)))
         .overlay(RoundedRectangle(cornerRadius: 8.z).stroke(T.line, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
         .padding(.leading, 38.z)
+    }
+
+    var head: some View {
+        HStack(spacing: 6.z) {
+            Image(systemName: fromOrchestrator ? "point.3.connected.trianglepath.dotted" : relay ? "arrow.triangle.swap" : "arrow.triangle.turn.up.right.diamond").font(T.ui(10.5))
+            Text(fromOrchestrator ? "Orchestrator" : relay ? "Relay" : "Bridge").font(T.ui(11.5, .medium)).fixedSize()
+            if folds {
+                Text(inline(summary)).font(T.ui(11.5)).lineLimit(1).truncationMode(.tail)
+                Image(systemName: "chevron.right").font(T.ui(8, .bold)).rotationEffect(.degrees(open.v ? 90 : 0))
+            }
+            Spacer(minLength: 6.z)
+            if part == nil { Text(Fmt.clock(m["ts"].double)).font(T.ui(11)) }
+        }
+        .foregroundStyle(T.text3)
+        .contentShape(Rectangle())
     }
 }
 

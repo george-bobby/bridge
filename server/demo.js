@@ -706,7 +706,14 @@ function sessions() {
       messages: [
         user("Can someone chart last week's checkout funnel? I suspect mobile drops off somewhere.", 4 * 3600 + 300),
         claude(4 * 3600 + 200, [tool("Bash", `bridge spawn --title "Checkout funnel: where mobile drops off" "Chart last week's checkout funnel…"`, `${FUNNEL}  started\n  branch:   alex/checkout-funnel\n  worktree: ${WT}/checkout-funnel`), say("Started a worker on it: **Checkout funnel: where mobile drops off**. It reads the analytics export and shows you the chart in its chat.")], { label: "orchestrator" }),
-        user("Start a worker on the CSV export bug Jordan filed", 800),
+        // A turn that carried a worker's outcome and your message (store.promptMessage).
+        {
+          ...user("Start a worker on the CSV export bug Jordan filed", 800),
+          parts: [
+            { role: "relay", text: `[harness] OUTCOME report · task ${FUNNEL} · "Checkout funnel: where mobile drops off"\n\nstatus: ready-for-review\n\nMobile loses 38% of carts at the shipping step against 12% on desktop: the address form's postcode field rejects spaces. The chart is in the chat.` },
+            { role: "user", text: "Start a worker on the CSV export bug Jordan filed" },
+          ],
+        },
         claude(700, [say("Started `t-241125-web-124-apple-pay` on it — no wait, that's the Apple Pay one. The CSV thread (`1732530001.000100`) is already running and just asked whether to fix only CSV or every export. Want me to answer \"Every export\"?")], { label: "orchestrator" }),
       ],
     }),
