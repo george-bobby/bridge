@@ -39,6 +39,7 @@ const rules = require("./rules");
 const restart = require("./restart");
 const pages = require("./pages");
 const artifacts = require("./artifacts");
+const whatStarted = require("./started");
 const { json } = require("./text");
 
 // A turn's edits to its artifacts become one version each (server/artifacts.js).
@@ -306,10 +307,11 @@ async function handle(req, res) {
   // and an orchestrator's carries its own id as `by` (byOf). On a route every
   // session may use, only an orchestrator's id changes anything, so the app's
   // messages pay for the lookup only while an orchestrator's turn runs; but a
-  // decision (yours alone when an orchestrator asked it) and a cleanup (whose
-  // `force` is the app's) always say which session sent them.
+  // decision (yours alone when an orchestrator asked it), a cleanup (whose
+  // `force` is the app's) and a new worker (its `spawnedBy`) always say which
+  // session sent them.
   const open = !policy.sessionRefusal(p, "task");
-  const attributed = /^\/api\/(decisions\/[^/]+|tasks\/[^/]+\/cleanup)$/.test(p);
+  const attributed = /^\/api\/(decisions\/[^/]+|tasks\/[^/]+\/cleanup|tasks|runs)$/.test(p);
   if (req.method !== "GET" && req.method !== "HEAD" && (!open || attributed || jobs.runningIds().some(projects.isOrchestrator))) {
     req.session = await caller.of(req, jobs.sessionPids());
     const why = req.session && policy.sessionRefusal(p, projects.isOrchestrator(req.session) ? "orchestrator" : "task");
@@ -351,7 +353,9 @@ async function handle(req, res) {
         // An orchestrator's worker starts in its own project (its checkout when no repo is named).
         const scope = by ? roster.spawnScope(by, body.repo) : { repo: body.repo };
         if (scope.why) return forbid(scope.why);
-        return ok(await harness.spawnTask({ repo: scope.repo, title: body.title, brief: body.brief, branch: body.branch, base: body.base, workspace: body.workspace, opts: body.opts, model: body.model, mode: body.mode, start: body.start !== false, wait: body.wait !== false }));
+        // The session that asked (`bridge started` lists its workers); never a body field but an orchestrator's checked `by`.
+        const spawnedBy = req.session || by;
+        return ok(await harness.spawnTask({ repo: scope.repo, title: body.title, brief: body.brief, branch: body.branch, base: body.base, workspace: body.workspace, opts: body.opts, model: body.model, mode: body.mode, start: body.start !== false, wait: body.wait !== false, meta: spawnedBy ? { spawnedBy } : {} }));
       }
       if (req.method === "GET" && p === "/api/inbox") return ok(harness.inbox());
       if (req.method === "POST" && p === "/api/inbox/bulk") return ok(await harness.bulk(String(body.action || ""), Array.isArray(body.ids) ? body.ids.slice(0, 500) : []));
@@ -931,6 +935,8 @@ async function handle(req, res) {
       const scope = by ? roster.slackScope(by, body.project) : { project: body.project };
       if (scope.why) return sendJson(res, 403, { ok: false, error: scope.why });
       const out = await startFromText(body.text, { project: scope.project, opts: body.opts, by, wait: body.wait !== false });
+      const spawnedBy = req.session || by;
+      if (spawnedBy && out.started) tasks.writeMeta(out.runId, { spawnedBy });
       bus.runsChanged();
       sendJson(res, 200, { ok: true, ...out });
     } catch (e) {
@@ -946,6 +952,15 @@ async function handle(req, res) {
     const run = id ? store.loadRun(id) : null;
     const out = run && artifacts.versions(run, versionMatch[2]);
     return out ? sendJson(res, 200, { ok: true, ...out }) : sendJson(res, 404, { ok: false, error: "no such artifact" });
+  }
+
+  // --- what a chat started (`bridge started`): its tasks and its workers -----
+  const startedMatch = req.method === "GET" && p.match(/^\/api\/runs\/([^/]+)\/started$/);
+  if (startedMatch) {
+    const id = store.safeId(decodeURIComponent(startedMatch[1]));
+    if (!id || !store.loadRun(id)) return sendJson(res, 404, { ok: false, error: "no such chat" });
+    const out = whatStarted.list(id, { isRunning: jobs.isRunning });
+    return sendJson(res, 200, { ok: true, ...out, markdown: whatStarted.markdown(out) });
   }
 
   // --- a chat's subagents and background tasks ------------------------------

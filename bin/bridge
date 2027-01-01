@@ -13,6 +13,7 @@
  *   bridge status [--since 3h] [--json]       decisions waiting (and relay's to settle), the user's to-dos, every task; --since adds what happened
  *   bridge sessions [--project <id> | --all] [--json]   every chat (an orchestrator sees its own scope)
  *   bridge read <id>                          any chat: briefing, report, recent turns, transcript path
+ *   bridge started [<id>] [--json]            what a chat (yours by default) started: its subagents and background commands, the workers it spawned, and their state
  *   bridge followup <id> "<message>" [--queue]   mid-turn, steered in at its next step (Cursor: queued); --queue: after the turn, with all else queued
  *   bridge followup <id> --replace <qid> "<message>" | --withdraw <qid>   (orchestrator only) fix your own queued one before it goes
  *   bridge relaunch <id> [--note "<text>"|--file <f>]   resume a lost worker; a stuck one (Inbox › Stuck) has its turn stopped first
@@ -262,6 +263,13 @@ async function main() {
       console.log(text || `(no briefing written: ${out.path})`);
       console.log(`\n--- transcript (run JSON, \`messages\`): ${out.transcript}${out.worktree ? `\n--- worktree: ${out.worktree}` : ""}`);
       return;
+    }
+    case "started": {
+      const id = pos[0] || process.env.BRIDGE_TASK_ID;
+      if (!id) die("started needs $BRIDGE_TASK_ID (set in harness sessions) or <id>");
+      const out = await call("GET", `/api/runs/${encodeURIComponent(id)}/started`);
+      if (flags.json) return console.log(JSON.stringify({ total: out.total, tasks: out.tasks, workers: out.workers }, null, 2));
+      return console.log(out.markdown);
     }
     case "followup": {
       const usage = 'followup <id> "<message>"|-|--file <f> [--queue] [--replace <qid>] | followup <id> --withdraw <qid>';

@@ -609,7 +609,7 @@ function settleInterrupted() {
       // a turn that had already finished.
       for (const t of Array.isArray(m.tasks) ? m.tasks : []) {
         if (t.status !== "running") continue;
-        Object.assign(t, { status: "stopped", endedAt: Date.now() });
+        Object.assign(t, { status: "stopped", cut: true, endedAt: Date.now() });
         dirty = true;
       }
       for (const st of Array.isArray(m.steps) ? m.steps : []) {

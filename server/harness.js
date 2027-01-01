@@ -58,6 +58,7 @@ const rerun = require("./rerun");
 const wake = require("./wake");
 const chatStatus = require("./status");
 const naming = require("./naming");
+const whatStarted = require("./started");
 const { spawnTask, importChat, spawnSlack, startSlack, prepareSlack, spawnLinear } = require("./spawn");
 const { retryPlan, rewind, retry, fork, resume } = require("./rewind");
 const { cleanup, worktreeState, archive, autoArchive, safeCleanup } = require("./archive");
@@ -252,9 +253,9 @@ function outcome(taskId, name, info = {}) {
   const needsYou =
     !info.retry && !resumes && (NEEDS_YOU.has(name) || (parsed && (parsed.actions.length > 0 || parsed.yours.length > 0)) || (NEEDS_YOU.has(status) && (left.length > 0 || !auto.size)));
   // Completion reports off (the project's `reports`): a routine one is a line in its events, no orchestrator turn or ride-along, and notifies you as with relay off.
-  const skip = on && projects.get(projectOf(taskId)).reports === false && routine(name, parsed);
+  const skip = on && projects.get(projectOf(taskId)).reports === false && routine(name, parsed) && !(info.failed || []).length;
   if (skip) tasks.appendEvent({ taskId, name: "relay-skipped", text: "a routine report: completion reports to the orchestrator are off" });
-  if (on && !skip && relayOutcome(taskId, name, { status, text: resumes && info.resumed ? info.resumed : text, title, parsed, decisions: created, auto, mine, todos })) {
+  if (on && !skip && relayOutcome(taskId, name, { status, text: resumes && info.resumed ? info.resumed : text, title, parsed, decisions: created, auto, mine, todos, failed: info.failed })) {
     tasks.holdDecisions(created.filter((d) => d.kind === "question" && !auto.has(d.id) && !mine.has(d.id)).map((d) => d.id), orchestratorFor(taskId));
   }
   // Relay on, the outcome notifies nobody; a question only you answer is in Needs you now, so it's announced as new.
@@ -294,8 +295,10 @@ async function autoRecover(taskId, { restart = false } = {}) {
 
 /* ----------------------------------------------------------------- relay */
 
-function relayText(taskId, name, { status, text, title, parsed, decisions, auto, mine }) {
+function relayText(taskId, name, { status, text, title, parsed, decisions, auto, mine, failed }) {
   const lines = [`[harness] OUTCOME ${name} · task ${taskId} · "${title}"`, `status: ${status}`, text];
+  // Checked once already (onJobEnd's check turn): what's left is the orchestrator's to weigh.
+  if (failed && failed.length) lines.push(`tasks it started that failed or were cut off: ${failed.length} (\`bridge started ${taskId}\`)`);
   if (parsed) {
     if (/^https?:\/\//.test(parsed.fields.pr || "")) lines.push(`PR: ${parsed.fields.pr}`);
     if (parsed.questions.length) lines.push(`open questions: ${parsed.questions.length}`);
@@ -591,10 +594,26 @@ async function onJobEnd(e) {
   // (one relay couldn't send on waits for you too: a turn never ends on a plan nobody can act on).
   const later = !!(result && !failed && (!covered(runId) || approved === "failed") && jobs.defer(runId, msgId, { planning: mode === "plan" }));
 
+  // A ready report with something it started that failed or was cut off:
+  // one check turn before it stands, once per task (started.unchecked).
+  const run = r && !later ? store.loadRun(runId) : null;
+  const left = run ? whatStarted.unchecked(run, meta.checkFrom || e.startedAt) : [];
+  const seen = new Set(meta.checkedTasks || []);
+  const fresh = READY.has(r && r.parsed.status) ? left.filter((t) => !seen.has(t.id)) : [];
+  if (fresh.length) {
+    tasks.writeMeta(runId, { checkedTasks: [...seen, ...fresh.map((t) => t.id)].slice(-100), checkFrom: meta.checkFrom || e.startedAt });
+    tasks.appendEvent({ taskId: runId, name: "nudged", text: `reported ${r.parsed.status} with ${fresh.length} task(s) it started failed or cut off` });
+    try {
+      jobs.startFollowup(runId, checkText(fresh), { config: store.readConfig(), role: "harness", label: "check" });
+      return;
+    } catch {}
+  }
+  if (meta.checkFrom) tasks.writeMeta(runId, { checkFrom: null, failedTasks: left.map((t) => t.id) });
+
   const changedThisTurn = r && r.hash !== reportHashBefore;
   if (r && r.hash !== meta.reportHash) {
     tasks.writeMeta(runId, { reportHash: r.hash, nudged: false });
-    outcome(runId, "report", { parsed: r.parsed });
+    outcome(runId, "report", { parsed: r.parsed, failed: left });
   } else if (later) {
     // It waits on your answer: no nudge (a turn of its own would move past it).
     tasks.writeMeta(runId, { status: "needs-input" });
@@ -633,6 +652,13 @@ async function onJobEnd(e) {
     }
   }
 }
+
+/** The reports a check turn comes before: done for now. */
+const READY = new Set(["ready-for-review", "pushed-follow-up"]);
+
+/** The check turn's message: each task that ended badly, and what to do. */
+const checkText = (list) =>
+  ["[harness] Check what you started before your report stands: these ended badly.", ...list.map(whatStarted.line), "Rerun each one, or say in the report why it doesn't matter, then stop."].join("\n");
 
 /* ----------------------------------------------------------- agent errors */
 

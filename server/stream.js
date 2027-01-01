@@ -1398,6 +1398,7 @@ function wire(child, runId, msgId, kind, gate = null) {
           for (const t of x.tasks || []) {
             if (t.status !== "running") continue;
             t.status = "stopped";
+            t.cut = true;
             t.endedAt = Date.now();
           }
       if (m.state === "running") {
