@@ -557,6 +557,37 @@ test("the hook script speaks the PreToolUse protocol and fails open", () => {
   assert.equal(JSON.parse(broken.stdout).hookSpecificOutput.permissionDecision, "deny");
 });
 
+test("the guard speaks each agent's hook protocol, on their own tool names; Cursor's and Devin's files' entries only in Bridge's sessions", () => {
+  const hook = path.join(__dirname, "..", "hooks", "guard.js");
+  const run = (agent, payload, bridge = true) => {
+    const e = { ...process.env };
+    if (bridge) e.BRIDGE_GUARD = "1";
+    else delete e.BRIDGE_GUARD;
+    const r = spawnSync(process.execPath, [hook, agent], { input: JSON.stringify(payload), encoding: "utf8", env: e });
+    assert.equal(r.status, 0);
+    return r.stdout;
+  };
+  const denied = (out) => (JSON.parse(out).hookSpecificOutput || {}).permissionDecision === "deny";
+  const data = process.env.BRIDGE_DATA_DIR;
+  // Recorded payloads: codex 0.180.0, cursor-agent 2026.12.29, devin 3000.18.13.
+  assert.ok(denied(run("codex", { hook_event_name: "PreToolUse", cwd: "/w", tool_name: "Bash", tool_input: { command: "printenv HOME" } })));
+  assert.equal(run("codex", { hook_event_name: "PreToolUse", cwd: "/w", tool_name: "Bash", tool_input: { command: "echo hello" } }), "");
+  assert.ok(denied(run("codex", { hook_event_name: "PreToolUse", cwd: data, tool_name: "apply_patch", tool_input: { command: "*** Begin Patch\n*** Add File: config.json\n+{}\n*** End Patch" } })), "a patch into Bridge's data folder, by its path from the cwd");
+  assert.equal(run("codex", { hook_event_name: "PreToolUse", cwd: "/w", tool_name: "apply_patch", tool_input: { command: "*** Begin Patch\n*** Add File: x.txt\n+hi\n*** End Patch" } }), "");
+  const cursor = (payload, bridge) => JSON.parse(run("cursor", { hook_event_name: "preToolUse", ...payload }, bridge));
+  const no = cursor({ tool_name: "Shell", tool_input: { command: "pkill -f node", cwd: "", timeout: 30000 } });
+  assert.equal(no.permission, "deny");
+  assert.match(no.agent_message, /exact PID/);
+  assert.deepEqual(cursor({ tool_name: "Shell", tool_input: { command: "echo hello" } }), {}, "Cursor's `{}`: no opinion");
+  assert.equal(cursor({ tool_name: "Read", tool_input: { file_path: "/w/.env" } }).permission, "deny");
+  assert.equal(cursor({ tool_name: "Write", tool_input: { file_path: path.join(data, "config.json"), content: "{}" } }).permission, "deny");
+  assert.deepEqual(cursor({ tool_name: "Shell", tool_input: { command: "pkill -f node" } }, false), {}, "your own Cursor session: nothing said");
+  assert.ok(denied(run("devin", { hook_event_name: "PreToolUse", tool_name: "exec", tool_input: { command: "pkill -f node" } })));
+  assert.ok(denied(run("devin", { hook_event_name: "PreToolUse", tool_name: "write", tool_input: { file_path: path.join(data, "config.json"), content: "{}" } })));
+  assert.equal(run("devin", { hook_event_name: "PreToolUse", tool_name: "exec", tool_input: { command: "echo hi" } }), "");
+  assert.equal(run("devin", { hook_event_name: "PreToolUse", tool_name: "exec", tool_input: { command: "pkill -f node" } }, false), "", "your own Devin session: nothing said");
+});
+
 test("Bridge's own state: a session writes only its report, artifacts and memory proposals there", () => {
   const data = process.env.BRIDGE_DATA_DIR;
   const fs = require("fs");

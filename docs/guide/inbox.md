@@ -88,7 +88,7 @@ On Bypass permissions, Bridge holds nothing back: Slack posts, Linear and doc ed
 
 ### The guard
 
-In every Claude Code session, whatever its mode, Bypass included, Bridge's guard refuses these outright, without asking you, and nothing else:
+In every session Bridge starts, on Claude Code, Codex, Cursor or Devin, whatever its mode, Bypass included, Bridge's guard refuses these outright, without asking you, and nothing else. Your own Cursor and Devin sessions outside Bridge run the guard's hook too, but it lets everything through there:
 
 - It refuses printing tokens, dumping the environment, reading `.env`, killing processes by pattern and deleting a home folder or the disk.
 - A session can't loosen its own guard or change Bridge's settings: it writes to Bridge only through Bridge's own tool, and in Bridge's data folder only its report, artifacts and memory proposals.

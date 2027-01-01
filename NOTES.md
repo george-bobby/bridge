@@ -16,8 +16,10 @@ terminal tabs watched by scraping the screen. So:
 - each project has a pinned orchestrator chat; with the project's relay on, the
   outcomes of every worker in the project start a relay turn in it;
 - `bin/bridge <cmd>` is the agents' client for the server's API;
-- the guard (`hooks/guard.js`) is loaded per session with `claude --settings`,
-  never written into `~/.claude`.
+- the guard (`hooks/guard.js`) is loaded per session with `claude --settings`
+  and Codex's `-c`, never written into `~/.claude`; Cursor and Devin read hooks
+  only from their files, so it sits there and speaks only in a session Bridge
+  started (`BRIDGE_GUARD`).
 
 Plain files are the source of truth: `data/tasks/<id>/{brief.md, meta.json,
 report.md, system.md}` and `data/tasks/{decisions.json, todos.json, events.log}`.

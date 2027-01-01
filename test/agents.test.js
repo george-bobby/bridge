@@ -735,3 +735,56 @@ test("Codex's background terminal streams its output to its task and stops throu
   assert.deepEqual([sent.at(-1).method, sent.at(-1).params], ["thread/backgroundTerminals/terminate", { threadId: "th1", processId: "18645" }]);
   assert.equal(ad.stopTask("exec-2"), false);
 });
+
+test("Codex runs Bridge's guard as a session-flag hook, trusted as its own /hooks would before the thread opens", () => {
+  const guard = "/n/node /b/hooks/guard.js codex";
+  assert.deepEqual(agents.command("codex", { workdir: "/w", guard }).args, ["app-server", "-c", 'hooks.PreToolUse=[{matcher="*",hooks=[{type="command",command="/n/node /b/hooks/guard.js codex",timeout=10}]}]']);
+  const sent = [];
+  const ad = agents.adapter("codex", { send: (m) => sent.push(m), workdir: "/w", permissionMode: "acceptEdits", guard });
+  const feed = (...msgs) => msgs.flatMap((m) => ad.line(JSON.stringify(m)));
+  const last = () => sent.filter((m) => m.method && m.id != null).at(-1);
+  const reply = (result) => feed({ jsonrpc: "2.0", id: last().id, result });
+  ad.prompt("Hi.");
+  reply({});
+  assert.deepEqual([last().method, last().params], ["hooks/list", { cwds: ["/w"] }]);
+  // Recorded shape (codex 0.180.0): the session flag's hook, untrusted.
+  const key = "/<session-flags>/config.toml:pre_tool_use:0:0";
+  reply({ data: [{ cwd: "/w", hooks: [{ key: "/u/.codex/hooks.json:pre_tool_use:0:0", eventName: "preToolUse", command: "rtk hook codex", source: "user", trustStatus: "trusted" }, { key, eventName: "preToolUse", command: guard, source: "sessionFlags", currentHash: "sha256:abc", trustStatus: "untrusted" }] }] });
+  assert.deepEqual([last().method, last().params], ["config/batchWrite", { edits: [{ keyPath: `hooks.state."${key}"`, value: { trusted_hash: "sha256:abc", enabled: true }, mergeStrategy: "upsert" }], reloadUserConfig: true }]);
+  reply({ status: "ok" });
+  assert.equal(last().method, "thread/start");
+  // Trusted already: straight on.
+  const sent2 = [];
+  const ad2 = agents.adapter("codex", { send: (m) => sent2.push(m), workdir: "/w", sessionId: "th1", guard });
+  ad2.prompt("Hi.");
+  ad2.line(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }));
+  ad2.line(JSON.stringify({ jsonrpc: "2.0", id: 2, result: { data: [{ hooks: [{ key, eventName: "preToolUse", command: guard, source: "sessionFlags", currentHash: "sha256:abc", trustStatus: "trusted" }] }] } }));
+  assert.equal(sent2.filter((m) => m.method && m.id != null).at(-1).method, "thread/resume");
+});
+
+test("the guard goes into Cursor's and Devin's hook files once, beside what's there, replacing an older checkout's", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-guardhome-"));
+  process.env.BRIDGE_MCP_HOME = home;
+  try {
+    const { guardHooks } = require("../server/home");
+    fs.mkdirSync(path.join(home, ".cursor"));
+    fs.mkdirSync(path.join(home, ".config", "devin"), { recursive: true });
+    fs.writeFileSync(path.join(home, ".cursor", "hooks.json"), JSON.stringify({ version: 1, hooks: { preToolUse: [{ command: "node rtk.js", matcher: "Shell" }, { command: '"/old/node" "/old/hooks/guard.js" cursor' }] } }));
+    fs.writeFileSync(path.join(home, ".config", "devin", "config.json"), JSON.stringify({ permissions: { allow: [] } }));
+    assert.equal(guardHooks().length, 2);
+    assert.deepEqual(guardHooks(), [], "nothing the second time");
+    const c = JSON.parse(fs.readFileSync(path.join(home, ".cursor", "hooks.json"), "utf8"));
+    assert.equal(c.hooks.preToolUse.length, 2);
+    assert.equal(c.hooks.preToolUse[0].command, "node rtk.js");
+    assert.match(c.hooks.preToolUse[1].command, /hooks\/guard\.js" cursor$/);
+    assert.ok(!c.hooks.preToolUse[1].command.includes("/old/"));
+    const d = JSON.parse(fs.readFileSync(path.join(home, ".config", "devin", "config.json"), "utf8"));
+    assert.deepEqual(d.permissions, { allow: [] });
+    assert.match(d.hooks.PreToolUse[0].hooks[0].command, /hooks\/guard\.js" devin$/);
+    fs.writeFileSync(path.join(home, ".cursor", "hooks.json"), "{ not json");
+    assert.deepEqual(guardHooks(), [], "a file it can't read is left alone");
+  } finally {
+    delete process.env.BRIDGE_MCP_HOME;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
