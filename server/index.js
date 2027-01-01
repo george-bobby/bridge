@@ -18,6 +18,9 @@ const path = require("path");
 const os = require("os");
 
 const env = require("./env");
+// First, so a crash while the rest loads is recorded too (server/errors.js).
+const errors = require("./errors");
+errors.watchProcess();
 const store = require("./store");
 const jobs = require("./jobs");
 const memory = require("./memory");
@@ -259,6 +262,7 @@ const server = http.createServer((req, res) => {
     // A bad id (a malformed %-escape) or a bug in one route must cost that
     // request, never the server and every worker it is watching.
     console.error(`${req.method} ${req.url}:`, e);
+    errors.route(req, e);
     if (!res.headersSent) fail(res, 500, e);
     else res.end();
   });
@@ -580,6 +584,9 @@ async function handle(req, res) {
       return fail(res, 400, e);
     }
   }
+
+  // --- Settings › Health: the server's error log, the app's crash reports, each agent's week (server/health.js) ---
+  if (req.method === "GET" && p === "/api/health") return sendJson(res, 200, { ok: true, ...require("./health").view() });
 
   // --- plan usage for Claude, Codex, Cursor and Devin (status bar, Usage page) ---
   if (req.method === "GET" && p === "/api/usage") {

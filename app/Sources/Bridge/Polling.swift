@@ -52,12 +52,16 @@ extension AppModel {
 
     /// Seconds between reads of each feed while Bridge is on screen: about each
     /// one's server cache, longer for what changes slowly or costs CLI runs.
-    static let pollEvery: [String: Double] = ["ports": 15, "pulls": 60, "linear": 120, "vercel": 60, "incidents": 60, "datadog": 120, "granola": 300, "modal": 180, "aws": 300, "slack": 120, "usage": 240]
+    static let pollEvery: [String: Double] = ["ports": 15, "pulls": 60, "linear": 120, "vercel": 60, "incidents": 60, "datadog": 120, "granola": 300, "modal": 180, "aws": 300, "slack": 120, "usage": 240, "health": 30]
 
-    /// GitHub and Linear always (every session's column reads them), the other sources while they're in the sidebar.
+    /// Feeds with a loader of their own, not `/api/sources/<feed>`.
+    static let ownLoaders: Set<String> = ["slack", "usage", "health"]
+
+    /// GitHub and Linear always (every session's column reads them), Settings › Health while it's open, the other sources while they're in the sidebar.
     private func polled(_ feed: String) -> Bool {
         switch feed {
         case "ports", "pulls", "linear", "usage": return true
+        case "health": return route == .settings && settingsPane == SettingsPane.health.rawValue
         default: return SourceKind(rawValue: feed).map(sourceShown) ?? false
         }
     }
@@ -87,6 +91,7 @@ extension AppModel {
                 switch feed {
                 case "slack": await loadSlack(quiet: true)
                 case "usage": await loadUsage()
+                case "health": await loadHealth()
                 default: await load(feed)
                 }
             }
@@ -176,7 +181,7 @@ extension AppModel {
 
     func loadSources(refresh: Bool) async {
         await withTaskGroup(of: Void.self) { g in
-            for feed in Self.pollEvery.keys where polled(feed) && feed != "slack" && feed != "usage" {
+            for feed in Self.pollEvery.keys where polled(feed) && !Self.ownLoaders.contains(feed) {
                 g.addTask { await self.load(feed, refresh: refresh) }
             }
         }
@@ -221,6 +226,17 @@ extension AppModel {
             errors[name] = error.localizedDescription
             feedRead(name, ok: false)
         }
+    }
+
+    func loadHealth() async {
+        do {
+            let out = try await API.get("/api/health")
+            if out != health { health = out }
+            errors["health"] = nil
+        } catch {
+            errors["health"] = error.localizedDescription
+        }
+        feedRead("health", ok: errors["health"] == nil)
     }
 
     func loadGithubAccounts(refresh: Bool = false) async {
@@ -300,7 +316,7 @@ extension AppModel {
         // A feed the server read again after its own write (a PR it opened, pushed to or merged).
         case "feed":
             let f = d["name"].string
-            if Self.pollEvery[f] != nil, f != "slack", f != "usage" { Task { await load(f) } }
+            if Self.pollEvery[f] != nil, !Self.ownLoaders.contains(f) { Task { await load(f) } }
         case "mcp": MCPStore.shared.changed(d["agent"].string, live: paneRuns.union([openId]))
         case "upgrades": if UpgradeStore.shared.changed(d) { Task { await loadAgents(refresh: true) } }
         case "identity": identity = d

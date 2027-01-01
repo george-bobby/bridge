@@ -1179,6 +1179,7 @@ function seed(dataDir) {
       .map((e) => JSON.stringify(e))
       .join("\n") + "\n",
   );
+  seedHealth(dataDir);
   fs.writeFileSync(
     path.join(tdir, "todos.json"),
     JSON.stringify([
@@ -1834,6 +1835,7 @@ function seedHome(h) {
   file(".codex/config.toml", 'model = "gpt-6.1"\nmodel_reasoning_effort = "high"\napproval_policy = "on-request"\n\n[mcp_servers.github]\ncommand = "npx"\nargs = ["-y", "@modelcontextprotocol/server-github"]\n');
   file(".cursor/cli-config.json", json({ version: 1, permissions: { allow: ["Shell(npm)", "Shell(git)"], deny: [] }, editor: { vimMode: false } }));
   file(".config/devin/config.json", '// Devin CLI: model and look\n' + json({ agent: { model: "sonnet" }, theme_mode: "dark", show_path: true }));
+  crashReports(h);
 }
 
 function plugins() {
@@ -2309,6 +2311,85 @@ function changelog() {
       pr(40, "Open a worker's preview in its own browser tab", 6, "- The Details panel lists every preview deployment of the PR\n- Opening one reuses the tab already on it"),
     ],
   };
+}
+
+/* ------------------------------------------------------------- health */
+
+/**
+ * Settings › Health (server/health.js): the server's error log, and a week of
+ * Activity with each failure's agent. Older than Activity's first 8 hours.
+ */
+function seedHealth(dataDir) {
+  const stack = (...frames) => frames.map((f) => `at ${f}`);
+  const entry = (id, kind, source, message, count, firstAgo, lastAgo, frames = [], taskId = "") => ({ id, kind, source, message, stack: frames, ...(taskId ? { taskId } : {}), count, first: now() - firstAgo, last: now() - lastAgo, told: true });
+  fs.writeFileSync(
+    path.join(dataDir, "errors.json"),
+    JSON.stringify({
+      errors: [
+        entry("d1a0c3e5f701", "route", "POST /api/runs/:id/push", "git push timed out after 60s", 3, 2 * DAY, 11 * 3600, stack("push (server/changes.js:412:13)", "async handle (server/index.js:1398:24)"), "t-241125-web-131-rate-limit"),
+        entry("d1a0c3e5f702", "harness", "pull requests", "gh answered something that isn't JSON", 14, 5 * DAY, 30 * 3600, stack("ChildProcess.exithandler (node:child_process:430:5)", "checkPrs (server/harness.js:1006:21)")),
+        entry("d1a0c3e5f703", "spawn", "Codex", "exit 2: error: unexpected argument '--sandbox' found", 2, 3 * DAY, 3 * DAY, [], "t-241127-format-money"),
+        entry("d1a0c3e5f704", "rejection", "server", "connect ECONNREFUSED 127.0.0.1:6768", 1, 6 * DAY, 6 * DAY, stack("TCPConnectWrap.afterConnect [as oncomplete] (node:net:1611:16)", "boot (server/paseo.js:201:9)")),
+      ],
+    }),
+  );
+  const ev = (ago, taskId, name, agent, text, extra = {}) => JSON.stringify({ at: now() - ago, taskId, name, text, agent, ...extra });
+  const H = 3600;
+  fs.appendFileSync(
+    path.join(dataDir, "tasks", "events.log"),
+    [
+      ev(6 * DAY, "t-241125-web-136-edge-images", "agent-error", "claude", "Claude failed: API Error: 529 overloaded. Bridge runs the turn again once Claude answers", { status: "retrying" }),
+      ev(6 * DAY - 90, "t-241125-web-136-edge-images", "retried", "claude", "Retried automatically: Claude answers again (it had failed: API Error: 529 overloaded)", { auto: true }),
+      ev(4 * DAY, "t-241125-web-131-rate-limit", "usage-limit", "claude", "You've hit your session limit · resets 5pm"),
+      ev(4 * DAY - 5, "t-241125-web-131-rate-limit", "failover", "claude", "Switched from Claude to Cursor: Claude hit its usage limit", { to: "cursor" }),
+      ev(3 * DAY, "t-241127-format-money", "agent-error", "codex", "Codex failed: stream disconnected before completion", { status: "retrying" }),
+      ev(3 * DAY - 60, "t-241127-format-money", "retried", "codex", "Retried automatically: Codex answers again (it had failed: stream disconnected before completion)", { auto: true }),
+      ev(2 * DAY, "t-241125-web-135-export-dedupe", "stuck", "cursor", "No output for 25 min since Bash (pnpm test --watch) came back"),
+      ev(36 * H, "t-241127-react-native-079", "agent-error", "devin", "Devin failed: Authentication failed: that API key was rejected", { status: "agent-error" }),
+      ev(30 * H, "t-241125-web-124-apple-pay", "stuck", "claude", "Bash (npm run e2e) has used no CPU for 16 min"),
+      ev(20 * H, "t-241127-format-money", "agent-error", "codex", "Codex failed: 503 Service Unavailable. Bridge runs the turn again once Codex answers", { status: "retrying" }),
+      ev(20 * H - 120, "t-241127-format-money", "relaunched", "codex", "Retried automatically: Codex answers again (it had failed: 503 Service Unavailable)", { auto: true }),
+    ].join("\n") + "\n",
+  );
+}
+
+/** Two app crash reports in the demo's home, as macOS writes them (.ips: a header line, then the report). */
+function crashReports(h) {
+  const dir = path.join(h, "Library", "Logs", "DiagnosticReports");
+  fs.mkdirSync(dir, { recursive: true });
+  const pad = (n) => String(n).padStart(2, "0");
+  const ips = (ago, { type, signal, reason, frames }) => {
+    const d = new Date((now() - ago) * 1000);
+    const off = -d.getTimezoneOffset();
+    const zone = `${off < 0 ? "-" : "+"}${pad(Math.floor(Math.abs(off) / 60))}${pad(Math.abs(off) % 60)}`;
+    const day = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const time = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    const images = [...new Set(frames.map((f) => f[0]))];
+    const head = { app_name: "Bridge", timestamp: `${day} ${time}.00 ${zone}`, app_version: "2.2.0", bug_type: "309", os_version: "macOS 15.2 (24C101)", name: "Bridge" };
+    const body = {
+      procName: "Bridge",
+      exception: { type, signal },
+      ...(reason ? { asi: { "libswiftCore.dylib": [reason] } } : {}),
+      faultingThread: 0,
+      threads: [{ triggered: true, frames: frames.map(([image, symbol]) => ({ imageIndex: images.indexOf(image), symbol })) }],
+      usedImages: images.map((name) => ({ name })),
+    };
+    const file = path.join(dir, `Bridge-${day}-${time.replace(/:/g, "")}.ips`);
+    fs.writeFileSync(file, `${JSON.stringify(head)}\n${JSON.stringify(body, null, 2)}`);
+    fs.utimesSync(file, d, d);
+  };
+  ips(2 * DAY + 4 * 3600, {
+    type: "EXC_BREAKPOINT",
+    signal: "SIGTRAP",
+    reason: "Fatal error: Index out of range",
+    frames: [["libswiftCore.dylib", "_assertionFailure(_:_:file:line:flags:)"], ["Bridge", "Transcript.rows(for:)"], ["Bridge", "ChatView.body.getter"], ["SwiftUI", "ViewGraph.updateOutputs(async:)"], ["AppKit", "-[NSView _layoutSubtreeIfNeededAndAllowTemporaryEngine:]"]],
+  });
+  ips(5 * DAY, {
+    type: "EXC_BAD_ACCESS",
+    signal: "SIGSEGV",
+    reason: "",
+    frames: [["libobjc.A.dylib", "objc_msgSend"], ["WebKit", "WebKit::WebPageProxy::close()"], ["Bridge", "BrowserTab.close()"], ["Bridge", "AppModel.closeTab(_:)"], ["SwiftUI", "ButtonAction.callAsFunction()"]],
+  });
 }
 
 /**

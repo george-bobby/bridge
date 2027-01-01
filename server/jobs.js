@@ -294,6 +294,7 @@ function launch(run, { prompt: ask, kind, config, label, sender }) {
   });
   events.emit("start", { runId: run.runId, kind, role });
   announceStart();
+  heard(run.runId, child);
   wire(child, run.runId, reply.id, kind, gate);
 
   // A broken pipe here is the child having died before it read anything — the
@@ -316,6 +317,14 @@ function checkpointTurn(runId, msgId, dir) {
   let timer;
   const late = new Promise((resolve) => (timer = setTimeout(resolve, 15000, null)));
   return Promise.race([checkpoint.take(dir, runId, msgId), late]).finally(() => clearTimeout(timer));
+}
+
+/** The agent's first word on stdout: a turn that fails before it never started (`spoke` on the end event, server/errors.js). */
+function heard(runId, child) {
+  child.stdout.once("data", () => {
+    const job = running.get(runId);
+    if (job && job.child === child) job.spoke = true;
+  });
 }
 
 /**
@@ -455,6 +464,7 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
   });
   events.emit("start", { runId: run.runId, kind, role });
   announceStart();
+  heard(run.runId, child);
   wire(proxy, run.runId, reply.id, kind, gate);
   child.stdin.on("error", () => {});
   // The prompt goes once the turn's checkpoint is taken: all of stdin, or over the protocol.

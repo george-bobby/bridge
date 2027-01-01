@@ -127,9 +127,10 @@ async function rewind(runId, { message, mode = "retry" }) {
  * Redo a prompt from where it was sent: the chat cut there, its files put
  * back first with `revert`. No turn starts in the chat meanwhile (a message
  * sent then waits), and the retried prompt goes ahead of anything queued.
- * `note`: Bridge's own retry after an agent error, which says so instead.
+ * `note`: Bridge's own retry after an agent error, which says so instead,
+ * its event tagged with `tag` (Settings › Health counts it).
  */
-async function retry(runId, { message, revert = false, note = "" } = {}) {
+async function retry(runId, { message, revert = false, note = "", tag = null } = {}) {
   const release = jobs.reserve(runId);
   let plan, put, run;
   const config = store.readConfig();
@@ -152,7 +153,7 @@ async function retry(runId, { message, revert = false, note = "" } = {}) {
     release();
   }
   const what = note || (put ? `Retried, with ${put} file${put === 1 ? "" : "s"} put back as ${put === 1 ? "it was" : "they were"}` : "Retried");
-  tasks.appendEvent({ taskId: runId, name: "retried", text: what });
+  tasks.appendEvent({ taskId: runId, name: "retried", text: what, ...tag });
   if (plan.task) {
     store.saveRun(run);
     bus.broadcast("run-updated", { runId });
@@ -215,8 +216,8 @@ async function fork(runId, { message = "", files = "now" } = {}) {
   return { taskId: id, worktree: wt.worktree, branch: wt.branch };
 }
 
-/** Carry on after a turn that stopped or failed partway: a worker relaunches, any other chat gets a nudge to pick up. `note`: why, when Bridge does it. */
-async function resume(runId, { note = "", turn = "" } = {}) {
+/** Carry on after a turn that stopped or failed partway: a worker relaunches, any other chat gets a nudge to pick up. `note`: why, when Bridge does it; `tag`: its event's, for Bridge's own retry. */
+async function resume(runId, { note = "", turn = "", tag = null } = {}) {
   // From a Stuck card: only the turn it showed, never one that started since.
   if (turn && !(jobs.isRunning(runId) && stuck.get(runId, turn))) throw new Error("that stuck turn already ended");
   if (jobs.isRunning(runId) && stuck.get(runId)) return harness().unstick(runId, { note });
@@ -225,7 +226,8 @@ async function resume(runId, { note = "", turn = "" } = {}) {
   jobs.awaitAgent(runId, false);
   const run = store.loadRun(runId);
   if (!run) throw new Error("unknown chat");
-  if (run.kind === "task" && tasks.exists(runId)) return { message: await harness().relaunch(runId, note || "Resumed from the chat.") };
+  if (run.kind === "task" && tasks.exists(runId)) return { message: await harness().relaunch(runId, note || "Resumed from the chat.", { tag }) };
+  if (tag) tasks.appendEvent({ taskId: runId, name: "retried", text: note, ...tag });
   return { message: jobs.startFollowup(runId, `[harness] Your last turn stopped before it finished. Pick up where you left off.${note ? ` (${note})` : ""}`, { config: store.readConfig(), role: "harness", label: "resume", queue: true }) };
 }
 

@@ -169,6 +169,7 @@ env.childEnv = (extra = {}) => {
   return e;
 };
 
+const kept = { ...process.env };
 // Server-only secret: keep it out of the environment every session inherits.
 delete process.env.LINEAR_API_KEY;
 delete process.env.INCIDENT_API_KEY;
@@ -181,6 +182,9 @@ delete process.env.SLACK_USER_TOKEN;
 delete process.env.VERCEL_TOKEN;
 delete process.env.MODAL_TOKEN_ID;
 delete process.env.MODAL_TOKEN_SECRET;
+const secretValues = Object.keys(kept).filter((k) => !(k in process.env) && kept[k]).map((k) => kept[k]);
+/** The values deleted above, for the error log to strip (server/errors.js); never sent anywhere. */
+env.secrets = () => secretValues;
 
 module.exports = env;
 
