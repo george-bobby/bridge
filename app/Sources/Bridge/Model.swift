@@ -140,6 +140,8 @@ final class AppModel {
     var composeProject: String? = nil
 
     var usage: JSON = .null
+    /// Settings › Health's read (`GET /api/health`): read only while that pane is open.
+    var health: JSON = .null
     /// The open Settings section (`SettingsPane`).
     var settingsPane = "general"
     /// A search for the Settings page to apply when it shows (⌘K's Settings results); it clears it.

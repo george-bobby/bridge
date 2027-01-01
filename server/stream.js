@@ -1378,6 +1378,8 @@ function wire(child, runId, msgId, kind, gate = null) {
         stderr: stderr.slice(-2000),
         startedAt: job.startedAt,
         restarting: !!job.restarting,
+        agent: job.agent || "claude",
+        spoke: !!job.spoke,
         reportHashBefore: job.reportHashBefore,
         // The mode the turn ended in: plan, unless its plan was approved mid-turn.
         mode: job.permissionMode || "",

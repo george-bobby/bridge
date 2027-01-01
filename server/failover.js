@@ -153,7 +153,7 @@ function before(run, opts, config = store.readConfig()) {
     if (mode) run.opts = { ...run.opts, permissionMode: mode };
   } else pin(run, to.agent, "", config);
   store.appendMessage(run, { role: "event", phase: "agent", text });
-  tasks.appendEvent({ taskId: run.runId, name: "failover", text });
+  tasks.appendEvent({ taskId: run.runId, name: "failover", text, agent: from, to: to.agent });
   if (!isOrchestrator(run)) tell(run, text);
   return { agent: to.agent, text, adaptive: adaptiveTurn };
 }

@@ -10,7 +10,7 @@ import SwiftUI
 /// In the sub-nav's order (most used first, related ones together), which is
 /// also a search's: the settings, then the guide's pages that mention it.
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, agents, rules, skills, servers, plugins, tokens, savers, sources, connect, shortcuts, docs, changelog
+    case general, agents, rules, skills, servers, plugins, tokens, savers, sources, connect, shortcuts, health, docs, changelog
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -25,6 +25,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .sources: return "Feeds"
         case .connect: return "Remote"
         case .shortcuts: return "Shortcuts"
+        case .health: return "Health"
         case .docs: return "Docs"
         case .changelog: return "Changelog"
         }
@@ -42,6 +43,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .sources: return "square.stack.3d.up"
         case .connect: return "iphone"
         case .shortcuts: return "keyboard"
+        case .health: return "stethoscope"
         case .docs: return "book"
         case .changelog: return "clock.arrow.circlepath"
         }
@@ -60,6 +62,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .sources: return "feeds sources integrations connections github linear slack vercel incident.io granola datadog modal aws keys sidebar"
         case .connect: return "remote mobile phone connect paseo pair qr browser inbox wifi"
         case .shortcuts: return "keyboard shortcuts keys hotkeys"
+        case .health: return "health errors error log crashes crash reports diagnostics failures failed turns stuck usage limits retries failovers"
         case .docs: return "user guide help"
         case .changelog: return "changelog release notes what changed pull requests merged version history"
         }
@@ -305,6 +308,7 @@ struct SettingsView: View {
         case .sources: SourceSettings(env: env, q: q)
         case .connect: ConnectSettings(q: q)
         case .shortcuts: ShortcutsSettings(q: q)
+        case .health: HealthSettings(q: q)
         case .docs: DocsSettings(q: q)
         case .changelog: Changelog(q: q)
         }

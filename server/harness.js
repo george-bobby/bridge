@@ -61,6 +61,8 @@ const naming = require("./naming");
 const whatStarted = require("./started");
 const plan = require("./plan");
 const failover = require("./failover");
+const errors = require("./errors");
+const health = require("./health");
 const { spawnTask, importChat, spawnSlack, startSlack, prepareSlack, spawnLinear } = require("./spawn");
 const { retryPlan, rewind, retry, fork, resume } = require("./rewind");
 const { cleanup, worktreeState, archive, autoArchive, safeCleanup } = require("./archive");
@@ -189,7 +191,8 @@ function outcome(taskId, name, info = {}) {
       : String(info.text || name).slice(0, 600);
 
   tasks.writeMeta(taskId, { status, lastOutcome: name, lastOutcomeAt: now() });
-  tasks.appendEvent({ taskId, name, status, text });
+  // `info.tag`: what Settings › Health counts it by (the agent; `turn: false` when no turn failed here).
+  tasks.appendEvent({ taskId, name, status, text, ...info.tag });
 
   // Relay takes what it can (server/relay.js), and the outcome goes to the
   // orchestrator instead of notifying you. A lost worker it relaunches itself
@@ -558,6 +561,7 @@ async function onJobEnd(e) {
   if (role === "orchestrator" && limit) {
     if (await failsOver(runId, limitText)) return;
     eventLine(runId, "outcome", `**usage-limit** · ${limitText}`);
+    tasks.appendEvent({ taskId: runId, name: "usage-limit", text: oneLine(limitText, 300), agent: e.agent });
     passes = false;
   }
 
@@ -591,7 +595,7 @@ async function onJobEnd(e) {
 
   if (limit) {
     // Failover on: the turn goes on on another agent; else it waits for you, as the same agent would hit it again.
-    if (!(await failsOver(runId, limitText))) outcome(runId, "usage-limit", { text: limitText });
+    if (!(await failsOver(runId, limitText))) outcome(runId, "usage-limit", { text: limitText, tag: { agent: e.agent } });
     return;
   }
 
@@ -749,7 +753,8 @@ function failedAgent(runId) {
   return { agent, label: agents.AGENTS[agent].label, reply };
 }
 
-function agentFailed(runId, result, { retry }) {
+/** `gaveUp`: the retries ran out, with no turn failing now (not counted again in Settings › Health). */
+function agentFailed(runId, result, { retry, gaveUp = false }) {
   const { agent, label } = failedAgent(runId);
   const why = oneLine(result.error || result.text, 300).replace(/\.+$/, "") || "no reason given";
   const was = retries.get(runId) || { checks: 0 };
@@ -759,8 +764,11 @@ function agentFailed(runId, result, { retry }) {
     retry = false;
   }
   const text = retry ? `${label} failed: ${why}. Bridge runs the turn again once ${label} answers` : was.checks ? `${label} still fails after ${was.checks} checks: ${why}` : `${label} failed: ${why}`;
-  if (projects.isOrchestrator(runId)) eventLine(runId, "outcome", `**agent-error** · ${text}`);
-  else outcome(runId, "agent-error", { text, retry });
+  const tag = { agent, ...(gaveUp ? { turn: false } : {}) };
+  if (projects.isOrchestrator(runId)) {
+    eventLine(runId, "outcome", `**agent-error** · ${text}`);
+    tasks.appendEvent({ taskId: runId, name: "agent-error", status: retry ? "retrying" : "agent-error", text, ...tag });
+  } else outcome(runId, "agent-error", { text, retry, tag });
   // What waited for the retry goes now that there's none.
   if (!retry) jobs.drain(runId);
 }
@@ -777,6 +785,7 @@ async function failsOver(runId, text) {
   const to = run && (await failover.after(run, agent));
   if (!to) return false;
   forget(runId);
+  tasks.appendEvent({ taskId: runId, name: "usage-limit", text: oneLine(text, 300), agent });
   const note = `${label} hit its usage limit (${oneLine(text, 200)}), so you now run on ${failover.label(to.agent)}`;
   try {
     if (projects.isOrchestrator(runId)) await resume(runId, { note });
@@ -823,7 +832,7 @@ function checkRetries() {
         r.checking = false;
         if (retries.get(runId) !== r || jobs.isRunning(runId)) return;
         if (up) return again(runId, r);
-        if (r.checks >= RETRY_CHECKS) return agentFailed(runId, { text: r.why }, { retry: false });
+        if (r.checks >= RETRY_CHECKS) return agentFailed(runId, { text: r.why }, { retry: false, gaveUp: true });
         r.next = Date.now() + TICK * RETRY_TICKS[Math.min(r.checks, RETRY_TICKS.length - 1)];
         r.checks++;
         publishWatches();
@@ -833,7 +842,7 @@ function checkRetries() {
         tasks.appendEvent({ taskId: runId, name: "retry-failed", text: e.message });
         const text = `${agents.AGENTS[r.agent].label} answers again, but its failed turn couldn't run again (${e.message})`;
         if (projects.isOrchestrator(runId)) eventLine(runId, "outcome", `**agent-error** · ${text}`);
-        else outcome(runId, "agent-error", { text });
+        else outcome(runId, "agent-error", { text, tag: { agent: r.agent, turn: false } });
         forget(runId);
         jobs.drain(runId);
       });
@@ -856,8 +865,9 @@ async function again(runId, r) {
   } catch {
     asWas = false;
   }
-  if (asWas) await retry(runId, { message: reply.id, note });
-  else await resume(runId, { note });
+  const tag = { auto: true, agent: r.agent };
+  if (asWas) await retry(runId, { message: reply.id, note, tag });
+  else await resume(runId, { note, tag });
   publishWatches();
 }
 
@@ -1213,7 +1223,7 @@ function raiseStuck(runId) {
   if (!s) return;
   const title = titleOf(runId);
   const on = covered(runId);
-  tasks.appendEvent({ taskId: runId, name: "stuck", text: s.text });
+  tasks.appendEvent({ taskId: runId, name: "stuck", text: s.text, agent: s.agent });
   if (on) {
     stuck.relayed(runId);
     send(orchestratorFor(runId), relayText(runId, "stuck", { status: (tasks.readMeta(runId) || {}).status || "working", text: s.text, title }));
@@ -1302,7 +1312,8 @@ function correct(id, qid, text, by) {
 
 /* -------------------------------------------------------------- relaunch */
 
-async function relaunch(taskId, note = "", { event = true, by = "" } = {}) {
+/** `tag`: its event's, for Bridge's own retry (rewind.resume). */
+async function relaunch(taskId, note = "", { event = true, by = "", tag = null } = {}) {
   if (jobs.isRunning(taskId) && stuck.get(taskId)) return unstick(taskId, { note, by });
   if (jobs.isRunning(taskId)) throw new Error("that worker is running; send a follow-up instead");
   const run = store.loadRun(taskId);
@@ -1312,7 +1323,7 @@ async function relaunch(taskId, note = "", { event = true, by = "" } = {}) {
   if (!store.hasSession(run) && !tasks.exists(taskId) && run.channelId) return spawnSlack(taskId);
   tasks.closeTaskDecisions(taskId, ["resume"], "answered");
   tasks.writeMeta(taskId, { nudged: false });
-  if (event) tasks.appendEvent({ taskId, name: "relaunched", text: note || "" });
+  if (event) tasks.appendEvent({ taskId, name: "relaunched", text: note || "", ...tag });
   // Any agent's session carries on with a note (another agent's gets a handoff);
   // with none at all the task starts over.
   if (!store.hasSession(run)) {
@@ -1793,14 +1804,26 @@ async function nameBranch(id) {
   if (await naming.rename(id, jobs.isRunning).catch(() => false)) bus.runsChanged();
 }
 
+/** An agent's CLI that never started (not found, or gone before its first word): the error log's. */
+function spawnFailed(e) {
+  if (e.restarting || !(e.why === "spawn failed" || (/^exit /.test(e.why) && !e.spoke))) return;
+  const said = String(e.stderr || "").trim().split("\n").filter(Boolean).slice(-2).join(" ");
+  errors.record({ kind: "spawn", source: (agents.AGENTS[e.agent] || {}).label || e.agent, message: `${e.why}${said ? `: ${said}` : ""}`, taskId: e.runId });
+}
+
 let started = false;
 function start() {
   if (started) return;
   started = true;
   fs.mkdirSync(tasks.DIR, { recursive: true });
+  const lookForCrashes = health.watch();
+  jobs.events.on("end", spawnFailed);
   jobs.events.on("end", (e) => onJobEnd(e).then(() => {
     if (e.role !== "orchestrator" && e.why === "closed" && !e.result?.failed && e.kind !== "compact") return nameBranch(e.runId);
-  }).catch((err) => console.error("harness: job end handling failed:", err)));
+  }).catch((err) => {
+    console.error("harness: job end handling failed:", err);
+    errors.record({ kind: "harness", source: "turn end", error: err, taskId: e.runId });
+  }));
   // An orchestrator done with its turns but kept open for background work: what relay held for it is yours now.
   jobs.events.on("idle", (e) => e.role === "orchestrator" && release(e.runId));
   jobs.events.on("start", (e) => e.role !== "orchestrator" && e.kind !== "compact" && settleChatAsks(e.runId));
@@ -1820,11 +1843,13 @@ function start() {
   load.restore();
   recover();
   let archivedAt = 0;
+  // A job that throws is logged (Settings › Health), and the rest of the tick goes on.
   setInterval(() => {
-    checkRetries();
-    checkStuck();
-    checkLoad();
-    checkPrs();
+    errors.guard("retries", checkRetries);
+    errors.guard("stuck turns", checkStuck);
+    errors.guard("load", checkLoad);
+    errors.guard("pull requests", checkPrs);
+    errors.guard("crash reports", lookForCrashes);
     // Every ten minutes, after a read of the pulls feed (its cache) so PR states are current; with no gh login or offline, PR chats wait.
     if (cfg().autoArchiveDays && Date.now() - archivedAt > 600_000) {
       archivedAt = Date.now();

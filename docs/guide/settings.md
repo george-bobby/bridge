@@ -75,6 +75,16 @@ Below it, the browser Inbox for any browser on your Wi-Fi: turn it on, see its a
 
 Every keyboard shortcut, and a way to change each one. See [Keyboard shortcuts](shortcuts.md).
 
+## Health
+
+What went wrong on this Mac, kept only here: nothing is sent anywhere.
+
+- **Server errors**: each request that failed, agent that wouldn't start and background job that threw, with how many times it happened and when it last did. Click one for where in Bridge it failed, and Open Session when it was a chat's. Identical errors count as one; keys, tokens and passwords are removed before anything is kept, and request bodies never are.
+- **App crashes**: the crash reports macOS kept for Bridge, newest first, with what happened and the crashed thread's top lines. Click one to see them and to reveal the report in Finder, to attach it to a bug report.
+- **Agents, last 7 days**: for Claude, Codex, Cursor and Devin, the turns that failed, the turns that stopped moving, the usage-limit stops, Bridge's automatic retries and the chats it moved to another agent.
+
+A new kind of error or a new crash also puts one to-do in your Inbox, not one per time it happens. The page keeps itself current while it's open.
+
 ## Docs
 
 This guide, its pages by section.

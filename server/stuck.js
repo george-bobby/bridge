@@ -172,7 +172,7 @@ function list() {
 /** A chat's stuck turn, if it shows (`turn`: the reply it is, when the caller names one; another turn is no match). */
 function get(runId, turn = "") {
   const w = watch.get(runId);
-  return w && shown(w) && (!turn || w.msgId === turn) ? { runId, turn: w.msgId, kind: w.why.kind, text: words(w), relay: !!w.relay } : null;
+  return w && shown(w) && (!turn || w.msgId === turn) ? { runId, turn: w.msgId, kind: w.why.kind, text: words(w), relay: !!w.relay, agent: w.agent } : null;
 }
 
 /** Its orchestrator was told (relay covers it): the tab shows it handled by relay. */
