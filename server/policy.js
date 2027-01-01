@@ -292,6 +292,7 @@ function checkBash(cmd, policy, branchAt = NO_BRANCH) {
   const httpSegs = [];
   const vars = {};
   let cdDir = "";
+  const text = heredocText(c);
   for (const seg of segments(c)) {
     // `P=http://localhost:4420/api/x; curl -X POST $P/y`: remember the value so
     // the curl is judged by where it really goes, not as "a URL in a variable".
@@ -355,8 +356,9 @@ function checkBash(cmd, policy, branchAt = NO_BRANCH) {
 
     // A file this segment writes with no tool of its own: `> f`, `>>f`, `2> f`,
     // `tee f`. The same question Write and Edit answer, so Bridge's own state
-    // isn't rewritten by a shell instead. An interpreter (`node -e`) still isn't read.
-    for (const target of writeTargets(seg, t, base)) {
+    // isn't rewritten by a shell instead. An interpreter's code (`node -e '…'`,
+    // a heredoc it reads) is no redirect, and its own writes still aren't read.
+    for (const target of text.has(seg) ? [] : writeTargets(seg, t, base)) {
       const v = checkStateWrite(path.resolve(home(cdDir) || ".", home(expand(target, vars))));
       if (v) return v;
     }
@@ -391,9 +393,47 @@ const home = (p) => String(p).replace(/^(~|\$\{?HOME\}?)(?=\/|$)/, os.homedir())
  * it as it judges a Write.
  */
 function writeTargets(seg, t, base) {
-  // Anything but `-`, `=` or another `>` may sit in front: `echo x>f` redirects too, while `a->b` and `x >= 1` don't.
-  const out = [...String(seg).matchAll(/(?:^|[^-=>])\d*>>?\s*([^\s;&|<>()"']+)/g)].map((m) => m[1]);
+  const s = String(seg);
+  const out = [];
+  for (let i = 0, q = null; i < s.length; i++) {
+    const c = s[i];
+    // Inside quotes a `>` is text (`node -e 'x>y'`, `echo "a > b"`), never a redirect.
+    if (q) {
+      if (c === q) q = null;
+      else if (c === "\\" && q === '"') i++;
+      continue;
+    }
+    if (c === "'" || c === '"') q = c;
+    // Anything but `-`, `=` or another `>` may sit in front: `echo x>f` redirects too, while `a->b`, `x=>y` and `x >= 1` don't.
+    if (c !== ">" || "-=>".includes(s[i - 1] || "")) continue;
+    let j = s[i + 1] === ">" ? i + 2 : i + 1;
+    if (s[j] === "=") continue;
+    while (s[j] === " " || s[j] === "\t") j++;
+    const m = /^(?:"([^"]*)"|'([^']*)'|([^\s;&|<>()"']+))/.exec(s.slice(j));
+    if (m) out.push(m[1] ?? m[2] ?? m[3]);
+    i = j + (m ? m[0].length : 0) - 1;
+  }
   if (base === "tee") out.push(...t.slice(1).filter((a) => !a.startsWith("-")));
+  return out;
+}
+
+const SHELLS = ["bash", "sh", "zsh", "dash", "ksh", "source", ".", "eval"];
+
+/**
+ * The segments of heredoc bodies fed to something other than a shell
+ * (`node - <<'EOF'`, `python3 <<EOF`, `cat <<EOF`): script or text, whose `>`
+ * writes nothing. A body a shell runs stays a command line.
+ */
+function heredocText(c) {
+  const lines = String(c).split("\n");
+  const out = new Set();
+  for (let i = 0; i < lines.length; i++) {
+    const h = /<<(-?)\s*(['"]?)([A-Za-z_][\w.-]*)\2/.exec(lines[i]);
+    if (!h) continue;
+    const opener = lines[i].slice(0, h.index).split(/[;&|(]/).pop();
+    const shell = SHELLS.includes(path.basename(tokens(opener)[0] || ""));
+    for (i++; i < lines.length && (h[1] ? lines[i].trim() : lines[i]) !== h[3]; i++) if (!shell) for (const sg of segments(lines[i])) out.add(sg);
+  }
   return out;
 }
 

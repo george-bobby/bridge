@@ -577,6 +577,16 @@ test("Bridge's own state: a session writes only its report, artifacts and memory
     assert.equal(b(cmd), "deny", cmd);
   }
   assert.equal(b(`echo x > ~/${path.relative(require("os").homedir(), data)}/config.json`), "deny", "through ~, which the shell expands");
+  // A quoted target is still a target; a body a shell runs is still its command line.
+  for (const cmd of [`cd ${data} && echo x > "config.json"`, `echo x >'${data}/rules.md'`, `bash <<'EOF'\necho x > ${data}/config.json\nEOF`, `cat <<EOF > ${data}/config.json\n{}\nEOF`]) assert.equal(b(cmd), "deny", cmd);
+  // An interpreter's code is no redirect: a comparison, a shift or an arrow in quotes or a heredoc it reads.
+  for (const cmd of [
+    `cd ${data}/runs && node -e 'const x = r.messages.find((m) => m.ts>=1798768287-5)'`,
+    `cd ${data} && node -e "if (e.at>x.ts) console.log(a[a.length>>1])"`,
+    `cd ${data} && node - <<'EOF'\nconst mid = all[all.length>>1];\nif (e.at>x.ts) console.log(mid)\nEOF`,
+    `cd ${data} && python3 <<EOF\nprint(1 if a>b else 2)\nEOF`,
+    `cd ${data} && cat <<-EOF\n\ta > b\n\tEOF`,
+  ]) assert.equal(b(cmd), "pass", cmd);
   for (const cmd of [`echo x > ${data}/tasks/t-1/report.md`, `echo x > ${data}/tasks/t-1/artifacts/flow.mmd`, `echo x > /tmp/config.json`, `git log --format='%h > %s' > /tmp/out`, `echo "a -> b" > /tmp/out`, `node server 2>&1 | tee /tmp/log`]) {
     assert.equal(b(cmd), "pass", cmd);
   }
