@@ -376,6 +376,11 @@ final class AppModel {
         didSet { UserDefaults.standard.set(hideDone, forKey: "sidebar.hideMerged") }
     }
     /// Settings › General › Jump to the latest message when I send (`MessageNav.update`).
+    /// How ↩ sends while a turn runs: the way you last sent mid-turn, in every chat (SendKeys).
+    var sendMode = SendMode(rawValue: UserDefaults.standard.string(forKey: "chat.sendMode") ?? "") ?? .steer {
+        didSet { UserDefaults.standard.set(sendMode.rawValue, forKey: "chat.sendMode") }
+    }
+
     var jumpOnSend = UserDefaults.standard.bool(forKey: "chat.jumpOnSend") {
         didSet { UserDefaults.standard.set(jumpOnSend, forKey: "chat.jumpOnSend") }
     }

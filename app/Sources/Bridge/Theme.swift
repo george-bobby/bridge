@@ -346,6 +346,17 @@ struct Avatar: View {
     }
 }
 
+/// The orchestrator's mark where a person's avatar would be: its messages in a worker's chat.
+struct OrchestratorAvatar: View {
+    var size: CGFloat = 18
+
+    var body: some View {
+        Image(systemName: "point.3.connected.trianglepath.dotted").font(T.ui(size * 0.46, .medium)).foregroundStyle(T.purple)
+            .frame(width: size.z, height: size.z)
+            .background(Circle().fill(T.purple.opacity(0.14)))
+    }
+}
+
 struct Kbd: View {
     let keys: String
     var body: some View {

@@ -61,7 +61,7 @@ final class TriggerController: ObservableObject {
     var focused = false
     var monitor: Any? = nil
     var attach: (Attachment) -> Void = { _ in }
-    var onReturn: ((SendMode) -> Void)? = nil
+    var onReturn: ((SendKey) -> Void)? = nil
     /// The faded next prompt shown in the empty editor: ⇥ takes it (true), esc waves it off (false).
     var suggestion = ""
     var onSuggestion: ((Bool) -> Void)? = nil
@@ -84,9 +84,9 @@ final class TriggerController: ObservableObject {
         }
         if active == nil, let onReturn, e.keyCode == 36 || e.keyCode == 76, !tv.hasMarkedText() {
             switch mods {
-            case []: onReturn(.steer); return nil
-            case .command: onReturn(.queue); return nil
-            case .option: onReturn(.interrupt); return nil
+            case []: onReturn(.plain); return nil
+            case .command: onReturn(.command); return nil
+            case .option: onReturn(.option); return nil
             default: return e
             }
         }
@@ -123,7 +123,7 @@ struct PromptEditor: View {
     var exclude = ""
     var focused: FocusState<Bool>.Binding
     /// Set where ↩ sends (a chat's composer); unset, ↩ is a new line.
-    var onReturn: ((SendMode) -> Void)? = nil
+    var onReturn: ((SendKey) -> Void)? = nil
     /// A suggested next prompt, shown faded in place of the placeholder while the editor is empty (Suggest.swift).
     var suggestion = ""
     var onSuggestion: ((Bool) -> Void)? = nil

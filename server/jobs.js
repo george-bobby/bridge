@@ -466,7 +466,7 @@ function startFollowup(runId, text, { config, label = "follow-up", role = "user"
   const job = running.get(runId);
   const wait = waits(runId, config);
   if (job && job.deliver && !wait && !retrying.has(runId) && !(queue && pending.has(runId))) {
-    const reply = job.deliver({ text, role, label, schedule, config, parts });
+    const reply = job.deliver({ text, role, label, schedule, config, parts, by });
     if (reply) return reply;
   }
   if (wait || running.has(runId) || reserved.has(runId) || retrying.has(runId) || (queue && pending.has(runId))) {
@@ -488,7 +488,7 @@ function startFollowup(runId, text, { config, label = "follow-up", role = "user"
   if (!run) throw new Error("unknown run");
   ready(run);
 
-  const userMsg = store.appendMessage(run, store.promptMessage({ role, text, parts, schedule }));
+  const userMsg = store.appendMessage(run, store.promptMessage({ role, text, parts, schedule, by }));
   bus.broadcast("message", { runId, message: userMsg });
 
   // The mode can change between turns of the same chat, and a resumed session
@@ -604,7 +604,7 @@ function takePending(runId) {
   queueChanged(runId);
   const lead = all.find((m) => m.role === "user") || all[0];
   const parts = all.length > 1 ? all.map(({ role, text, by }) => ({ role, text, ...(by ? { by } : {}) })) : all[0].parts || null;
-  return { text: together(all), label: lead.label, role: lead.role, schedule: all[0].schedule || "", items: all, parts };
+  return { text: together(all), label: lead.label, role: lead.role, schedule: all[0].schedule || "", items: all, parts, by: (all.length === 1 && all[0].by) || "" };
 }
 
 /** Several messages as one: in order, joined by `---`, each saying who sent it; one alone as it is.
@@ -615,7 +615,7 @@ function takeOne(runId, at) {
   const q = pending.get(runId);
   const [m] = q.splice(at, 1);
   queueChanged(runId);
-  return { text: m.text, label: m.label, role: m.role, schedule: m.schedule || "", items: [m], parts: m.parts || null };
+  return { text: m.text, label: m.label, role: m.role, schedule: m.schedule || "", items: [m], parts: m.parts || null, by: m.by || "" };
 }
 
 /**
@@ -641,7 +641,7 @@ function drain(runId, config = store.readConfig()) {
   const next = takePending(runId);
   if (!next) return false;
   try {
-    startFollowup(runId, next.text, { config, role: next.role, label: next.label, schedule: next.schedule, parts: next.parts });
+    startFollowup(runId, next.text, { config, role: next.role, label: next.label, schedule: next.schedule, parts: next.parts, by: next.by });
     return true;
   } catch (e) {
     tasks.appendEvent({ taskId: runId, name: "followup-failed", text: e.message });

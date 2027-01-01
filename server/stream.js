@@ -764,7 +764,7 @@ function wire(child, runId, msgId, kind, gate = null) {
    * One the session only reads after its `result` runs as a further turn in
    * the same process, so the turn is held open until every steer is read. */
   const steerAt = (s, state) => {
-    const step = { kind: "steer", text: s.text, state };
+    const step = { kind: "steer", text: s.text, state, ...(s.by ? { by: s.by } : {}) };
     patch(() => {
       const st = stepAt(s.i);
       if (st) st.state = state;
@@ -774,8 +774,10 @@ function wire(child, runId, msgId, kind, gate = null) {
   if (owner && owner.live) {
     // `items`: the records it carries (gathered steers, steerItem), given back as they were if it's never read.
     owner.steer = (text, items = null) => {
-      const i = addStep({ kind: "steer", text, state: "sent" });
-      owner.steers.push({ text, i, read: false, seq: ++steerSeq, items });
+      // The orchestrator's when every record it carries is: mixed ones say who sent each in the text (jobs.together).
+      const by = items && items.length && items.every((m) => m.by) ? items[0].by : "";
+      const i = addStep({ kind: "steer", text, state: "sent", ...(by ? { by } : {}) });
+      owner.steers.push({ text, i, read: false, seq: ++steerSeq, items, by });
       // Behind the turn's own prompt, which waits for its checkpoint.
       (owner.gate || Promise.resolve()).then(() => (owner.sendSteer ? owner.sendSteer(text) : writeLine(child, { type: "user", message: { role: "user", content: text } })));
     };
@@ -950,7 +952,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       return true;
     };
     /** A message into this idle process, as a turn of its own: null when it can't take it. */
-    owner.deliver = ({ text, role = "user", label = "follow-up", schedule = "", config, parts = null }) => {
+    owner.deliver = ({ text, role = "user", label = "follow-up", schedule = "", config, parts = null, by = "" }) => {
       if (!owner.canTake(config, text)) {
         // An adaptive turn picked another process: close this idle one now so
         // the queued message launches there, rather than waiting on its linger.
@@ -964,7 +966,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       flush();
       const run = current();
       const { opts, choice } = turnOpts(run, config, text);
-      const userMsg = store.appendMessage(run, store.promptMessage({ role, text, parts, schedule }));
+      const userMsg = store.appendMessage(run, store.promptMessage({ role, text, parts, schedule, by }));
       if (choice) store.appendMessage(run, { role: "event", phase: "agent", text: adaptive.event(choice) });
       const reply = newReply(run, label);
       const rule = modeLine(run, opts);

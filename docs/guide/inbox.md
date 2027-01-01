@@ -58,7 +58,7 @@ Bridge checks every running turn every 30 seconds and lists one in Stuck when:
 - **No CPU**: a command has run for 15 minutes while its processes used no CPU at all, so it is most likely waiting on something that will never come (a prompt, a lock, a dead server). Waits that mean to wait, like `sleep` or `gh run watch`, don't count.
 - **Running long**: the turn has run for 3 hours.
 
-Messages waiting behind a turn don't make it stuck: they were queued to go after it. The orchestrator's messages to a worker are steered into its running turn by default, read at its next step, so they don't wait at all.
+Messages waiting behind a turn don't make it stuck: they were queued to go after it. The orchestrator's messages to a worker are steered into its running turn unless it queues one for after it, so most don't wait at all.
 
 A test run or a CI wait that finishes within the hour isn't stuck, and time your Mac spends asleep doesn't count. For a Devin session, Bridge also checks Devin's own record of the session before calling it stuck. Each stuck turn notifies you once, and Activity keeps a line for it.
 

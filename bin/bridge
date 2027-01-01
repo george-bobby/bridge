@@ -15,7 +15,8 @@
  *   bridge sessions [--project <id> | --all] [--json]   every chat (an orchestrator sees its own scope)
  *   bridge read <id>                          any chat: briefing, report, recent turns, transcript path
  *   bridge started [<id>] [--json]            what a chat (yours by default) started: its subagents and background commands, the workers it spawned, and their state
- *   bridge followup <id> "<message>" [--queue]   mid-turn, steered in at its next step (Cursor: queued); --queue: after the turn, with all else queued
+ *   bridge followup <id> "<message>" [--queue|--interrupt]   mid-turn, steered in at its next step (Cursor: queued); --queue: after the turn, with all else queued;
+ *                                            --interrupt: stop the running turn (its work stays) and send this as the next one
  *   bridge followup <id> --replace <qid> "<message>" | --withdraw <qid>   (orchestrator only) fix your own queued one before it goes
  *   bridge relaunch <id> [--note "<text>"|--file <f>]   resume a lost worker; a stuck one (Inbox › Stuck) has its turn stopped first
  *   bridge plan [show] | plan set "<item>" "<item>" … | plan add "<item>" | plan start|done|skip <n> | plan clear
@@ -87,7 +88,7 @@ function die(msg, code = 1) {
 }
 
 /** Flags that never take a value: `--queue "<message>"` keeps its message. */
-const BARE = new Set(["queue", "force", "json", "all", "no-start", "delete-worktree"]);
+const BARE = new Set(["queue", "interrupt", "force", "json", "all", "no-start", "delete-worktree"]);
 
 /** --flag value / --flag=value / bare flags; positionals stay in order. */
 function parse(argv) {
@@ -275,7 +276,7 @@ async function main() {
       return console.log(out.markdown);
     }
     case "followup": {
-      const usage = 'followup <id> "<message>"|-|--file <f> [--queue] [--replace <qid>] | followup <id> --withdraw <qid>';
+      const usage = 'followup <id> "<message>"|-|--file <f> [--queue|--interrupt] [--replace <qid>] | followup <id> --withdraw <qid>';
       if (!pos[0]) die(usage);
       const at = `/api/runs/${encodeURIComponent(pos[0])}/followup`;
       const lost = "nothing was sent: ";
@@ -293,9 +294,11 @@ async function main() {
         if (!out.replaced) die("the dashboard didn't replace it: restart Bridge's server (npm restart) and try again");
         return console.log(`replaced: ${out.replaced} now says the new text (${msg.length} characters)`);
       }
-      const out = await call("POST", at, { text: msg, mode: flags.queue ? "queue" : "steer", by: BY }, { lost });
+      if (flags.queue && flags.interrupt) die(`--queue or --interrupt, not both. ${usage}`);
+      const out = await call("POST", at, { text: msg, mode: flags.queue ? "queue" : flags.interrupt ? "interrupt" : "steer", by: BY }, { lost });
       if (out.compacted || out.cleared) return console.log(out.cleared ? "cleared: no turn started" : out.native ? "compacting: a turn started" : "compacted: the next turn starts a fresh session from a summary; no turn started");
       if (out.steered) return console.log(`steered (${msg.length} characters): read at the worker's next step, in the turn it's running`);
+      if (out.interrupted) return console.log(`interrupted: its turn stops, keeping what it did, and this goes next (${msg.length} characters)`);
       const n = out.position > 1 ? `, ${out.position} in line` : "";
       const why = out.why ? `; not steered: ${out.why}` : "";
       console.log(out.held ? `queued (id ${out.id}): delivered once Bridge's server has restarted` : out.queued ? `queued (id ${out.id}${n}${why}): goes with the worker's next turn${BY ? `; --replace ${out.id} or --withdraw ${out.id} until then` : ""}` : `sent (${msg.length} characters): a turn started now`);
