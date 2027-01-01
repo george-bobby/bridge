@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// How a message goes out while a turn runs (server jobs.steer / queue / interrupt):
 /// ↩ steers it into the running turn, ⌘↩ queues it for after, ⌥↩ stops the
@@ -28,6 +29,14 @@ extension AppModel {
     func steerQueued(_ runId: String, _ id: String) async {
         guard let turn = turns[runId]?["id"].nonEmpty else { return }
         await act { try await API.post("/api/runs/\(API.q(runId))/queue/\(API.q(id))/steer", ["turn": turn]) }
+    }
+
+    /// Put the queue in this order (ids, first goes first): on screen at once, then the server's.
+    func reorderQueued(_ runId: String, _ order: [String]) async {
+        let items = queues[runId] ?? []
+        guard items.map({ $0["id"].string }) != order else { return }
+        queues[runId] = order.compactMap { id in items.first { $0["id"].string == id } }
+        await act { try await API.post("/api/runs/\(API.q(runId))/queue", ["order": order]) }
     }
 
     /// Cursor's "send now": stop the running turn and send this one next.
@@ -227,9 +236,12 @@ struct SendRow: View {
 /// Messages queued behind the running turn, over the composer: they go
 /// together as one turn once this one ends, never steered in by themselves.
 /// Edit in place, remove, steer one into the turn, or interrupt and send.
+/// With several, drag a row's handle to reorder; click, ⌘-click and ⇧-click
+/// select rows, and a drag moves the selection as a block.
 struct QueueStrip: View {
     @Environment(AppModel.self) var model
     let runId: String
+    @StateObject private var pick = QueuePick()
 
     var body: some View {
         let items = model.queues[runId] ?? []
@@ -238,14 +250,14 @@ struct QueueStrip: View {
                 HStack(spacing: 6.z) {
                     Image(systemName: "clock").font(T.ui(10.5, .medium))
                     Text(verbatim: items.count == 1 ? "1 queued" : "\(items.count) queued").font(T.ui(11.5, .medium))
-                    Text(verbatim: items.count == 1 ? "· goes after the current turn" : "· go together after the current turn").font(T.ui(11.5))
+                    Text(verbatim: items.count == 1 ? "· goes after the current turn" : "· go together after the current turn, in this order").font(T.ui(11.5))
                     Spacer(minLength: 0)
                 }
                 .foregroundStyle(T.text3)
                 .padding(.horizontal, 12.z).padding(.top, 8.z).padding(.bottom, 4.z)
                 ForEach(Array(items.enumerated()), id: \.element["id"].string) { i, q in
                     if i > 0 { Rectangle().fill(T.line).frame(height: 1).padding(.leading, 12.z) }
-                    QueueRow(runId: runId, item: q)
+                    QueueRow(runId: runId, item: q, order: items.map { $0["id"].string }, pick: pick)
                 }
             }
             .padding(.bottom, 4.z)
@@ -255,7 +267,80 @@ struct QueueStrip: View {
             .frame(maxWidth: 920.z)
             .frame(maxWidth: .infinity)
             .transition(.opacity)
+            .onExitCommand(perform: pick.selected.isEmpty ? nil : { pick.selected = [] })
         }
+    }
+}
+
+/// The queue strip's selection and the drag under way: the rows it moves and the row it's over.
+final class QueuePick: ObservableObject {
+    @Published var selected: Set<String> = []
+    @Published var anchor = ""
+    @Published var dragging: [String] = []
+    @Published var over = ""
+
+    /// A drag's rows, as `queueRows` and only to this process: only the strip takes it, never the composer or a pane.
+    static func provider(_ ids: [String]) -> NSItemProvider {
+        let p = NSItemProvider()
+        p.registerDataRepresentation(forTypeIdentifier: UTType.queueRows.identifier, visibility: .ownProcess) { done in
+            done(Data(ids.joined(separator: ",").utf8), nil)
+            return nil
+        }
+        return p
+    }
+
+    /// A click on a row: alone it selects just that row (or clears it), ⌘ adds
+    /// or removes it, ⇧ selects the range from the last one clicked.
+    func click(_ id: String, in order: [String]) {
+        let mods = NSEvent.modifierFlags
+        if mods.contains(.shift), let a = order.firstIndex(of: anchor), let b = order.firstIndex(of: id) {
+            selected = Set(order[min(a, b)...max(a, b)])
+            return
+        }
+        if mods.contains(.command) { if selected.remove(id) == nil { selected.insert(id) } }
+        else { selected = selected == [id] ? [] : [id] }
+        anchor = id
+    }
+
+    /// What a drag or a menu item on this row moves: the selection it's in, else the row alone.
+    func moving(_ id: String, in order: [String]) -> [String] {
+        selected.contains(id) ? order.filter(selected.contains) : [id]
+    }
+
+    /// `order` with `moved` taken out and put back together before what was at `at` (0...count).
+    static func move(_ order: [String], _ moved: [String], to at: Int) -> [String] {
+        let set = Set(moved)
+        let rest = order.filter { !set.contains($0) }
+        let slot = order.prefix(at).filter { !set.contains($0) }.count
+        return Array(rest.prefix(slot)) + order.filter(set.contains) + rest.dropFirst(slot)
+    }
+}
+
+extension UTType {
+    /// A declared type no other drop target in Bridge takes (the composer reads text, files and URLs, a pane a string):
+    /// one of the app's own, undeclared in Launch Services, never reaches the drag pasteboard.
+    static let queueRows = UTType.propertyList
+}
+
+/// A drop on a queue row: the rows being dragged (`QueuePick.dragging`, this
+/// process's own drag) take this row's place, landing after it when they come from above.
+struct QueueDrop: DropDelegate {
+    let id: String
+    let order: [String]
+    let pick: QueuePick
+    let reorder: ([String]) -> Void
+
+    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [.queueRows]) && !pick.dragging.isEmpty }
+    func dropEntered(info: DropInfo) { pick.over = id }
+    func dropExited(info: DropInfo) { if pick.over == id { pick.over = "" } }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let moved = pick.dragging.filter(order.contains)
+        defer { pick.dragging = []; pick.over = "" }
+        guard let at = order.firstIndex(of: id), let from = moved.first.flatMap(order.firstIndex), !moved.contains(id) else { return false }
+        reorder(QueuePick.move(order, moved, to: from < at ? at + 1 : at))
+        return true
     }
 }
 
@@ -263,15 +348,19 @@ struct QueueRow: View {
     @Environment(AppModel.self) var model
     let runId: String
     let item: JSON
+    let order: [String]
+    @ObservedObject var pick: QueuePick
     @StateObject private var hover = Box(false)
     @StateObject private var editing = Box<String?>(nil)
     @FocusState private var focused: Bool
 
     var id: String { item["id"].string }
+    var many: Bool { order.count > 1 }
+    var selected: Bool { many && pick.selected.contains(id) }
 
     var body: some View {
         HStack(alignment: .top, spacing: 8.z) {
-            Image(systemName: "arrow.turn.down.right").font(T.ui(10.5)).foregroundStyle(T.text3).padding(.top, 3.z)
+            lead
             if let draft = editing.v {
                 TextField("", text: Binding(get: { draft }, set: { editing.v = $0 }), axis: .vertical)
                     .textFieldStyle(.plain).font(T.ui(12.5)).lineLimit(1...6)
@@ -287,20 +376,68 @@ struct QueueRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture(count: 2) { editing.v = item["text"].string }
-                HStack(spacing: 2.z) {
-                    IconButton(icon: "pencil", help: "Edit", size: B.small) { editing.v = item["text"].string }
-                    IconButton(icon: "trash", help: "Remove from the queue", size: B.small) { Task { await model.removeQueued(runId, id) } }
-                    if model.inTurn(runId) && model.canSteer(runId) {
-                        IconButton(icon: "arrow.turn.down.left", help: "Steer into this turn", size: B.small) { Task { await model.steerQueued(runId, id) } }
-                    }
-                    IconButton(icon: "arrow.up", help: "Interrupt and send (⌥↩)", size: B.small) { Task { await model.sendQueuedNow(runId, id) } }
-                }
-                .opacity(hover.v ? 1 : 0.55)
+                    .simultaneousGesture(TapGesture().onEnded { if many { pick.click(id, in: order) } })
+                actions.opacity(hover.v ? 1 : 0.55)
             }
         }
         .padding(.horizontal, 12.z).padding(.vertical, 5.z)
+        .background(selected ? T.accentSoft : .clear)
+        .overlay(alignment: drop.map { $0 ? .bottom : .top } ?? .top) {
+            if drop != nil { Rectangle().fill(T.accent).frame(height: 2).padding(.leading, 12.z) }
+        }
         .hoverBox(hover)
+        .onDrop(of: [.queueRows], delegate: QueueDrop(id: id, order: order, pick: pick) { reorder($0) })
     }
+
+    /// The drag handle with several queued (the selection moves with it), else the queue's arrow.
+    @ViewBuilder var lead: some View {
+        if many {
+            Image(systemName: "line.3.horizontal").font(T.ui(10.5, .medium)).foregroundStyle(hover.v || selected ? T.text2 : T.text3)
+                .frame(width: 14.z, height: 18.z)
+                .contentShape(Rectangle())
+                .help("Drag to reorder")
+                .onDrag {
+                    pick.dragging = pick.moving(id, in: order)
+                    return QueuePick.provider(pick.dragging)
+                }
+        } else {
+            Image(systemName: "arrow.turn.down.right").font(T.ui(10.5)).foregroundStyle(T.text3).padding(.top, 3.z)
+        }
+    }
+
+    var actions: some View {
+        HStack(spacing: 2.z) {
+            IconButton(icon: "pencil", help: "Edit", size: B.small) { editing.v = item["text"].string }
+            IconButton(icon: "trash", help: "Remove from the queue", size: B.small) { Task { await model.removeQueued(runId, id) } }
+            if model.inTurn(runId) && model.canSteer(runId) {
+                IconButton(icon: "arrow.turn.down.left", help: "Steer into this turn", size: B.small) { Task { await model.steerQueued(runId, id) } }
+            }
+            IconButton(icon: "arrow.up", help: "Interrupt and send (⌥↩)", size: B.small) { Task { await model.sendQueuedNow(runId, id) } }
+            if many { MoreMenu(help: "Move", size: B.small) { moveItems } }
+        }
+    }
+
+    /// Move Up, Move Down and Move to Top: the selection this row is in, else the row.
+    @ViewBuilder var moveItems: some View {
+        let moved = pick.moving(id, in: order)
+        let first = order.firstIndex(of: moved[0]) ?? 0
+        let last = order.lastIndex { moved.contains($0) } ?? 0
+        let up = QueuePick.move(order, moved, to: max(first - 1, 0))
+        let down = QueuePick.move(order, moved, to: min(last + 2, order.count))
+        let top = QueuePick.move(order, moved, to: 0)
+        Button { reorder(up) } label: { Label("Move Up", systemImage: "arrow.up") }.disabled(up == order)
+        Button { reorder(down) } label: { Label("Move Down", systemImage: "arrow.down") }.disabled(down == order)
+        Button { reorder(top) } label: { Label("Move to Top", systemImage: "arrow.up.to.line") }.disabled(top == order)
+    }
+
+    /// Where the rows being dragged would land: below this row (true) when they come from above it, else above it.
+    var drop: Bool? {
+        guard pick.over == id, !pick.dragging.isEmpty, !pick.dragging.contains(id), let at = order.firstIndex(of: id),
+              let from = order.firstIndex(of: pick.dragging[0]) else { return nil }
+        return from < at
+    }
+
+    func reorder(_ next: [String]) { Task { await model.reorderQueued(runId, next) } }
 
     func save() {
         guard let t = editing.v?.trimmingCharacters(in: .whitespacesAndNewlines) else { return }

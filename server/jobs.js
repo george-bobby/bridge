@@ -722,6 +722,21 @@ function editQueued(runId, id, text, { by = "" } = {}) {
   return true;
 }
 
+/** Put your queued messages in the app's order (`ids`, first goes first). Only
+ *  the user's items move, within the slots they hold, so a retry or a relay's note
+ *  stays where it is; one queued since the app looked keeps its place after them. */
+function reorderQueued(runId, ids) {
+  const q = pending.get(runId) || [];
+  const slots = q.flatMap((m, i) => (m.role === "user" ? [i] : []));
+  const mine = slots.map((i) => q[i]);
+  const rank = new Map(ids.map((id, i) => [id, i]));
+  const moved = [...mine].sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity));
+  if (moved.every((m, i) => m === mine[i])) return false;
+  slots.forEach((at, i) => (q[at] = moved[i]));
+  queueChanged(runId);
+  return true;
+}
+
 /** Steer a message you queued into the running turn now (the strip's Steer): out of the queue, read at the turn's next step.
  *  `turn`: the reply the strip showed running; another turn since is no match. */
 function steerItem(runId, id, turn = "") {
@@ -1205,6 +1220,7 @@ module.exports = {
   resumeHeld,
   queueOf,
   editQueued,
+  reorderQueued,
   steerItem,
   steer,
   nudge,

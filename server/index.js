@@ -1026,6 +1026,17 @@ async function handle(req, res) {
     return sendJson(res, 405, { ok: false, error: "method not allowed" });
   }
 
+  // --- a chat's queued messages: reorder (`order`: the ids, first goes first) ---
+  const orderMatch = p.match(/^\/api\/runs\/([^/]+)\/queue$/);
+  if (orderMatch) {
+    const id = store.safeId(decodeURIComponent(orderMatch[1]));
+    if (!id) return sendJson(res, 400, { ok: false, error: "bad run id" });
+    if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "method not allowed" });
+    const body = await jsonBody(req);
+    if (!Array.isArray(body.order) || !body.order.every((q) => typeof q === "string")) return sendJson(res, 400, { ok: false, error: "order: a list of queued ids" });
+    return sendJson(res, 200, { ok: true, moved: jobs.reorderQueued(id, body.order), queue: jobs.queueOf(id) });
+  }
+
   // --- a chat's queued messages: edit, remove, steer into the turn, or send now (interrupting) ---
   const queueMatch = p.match(/^\/api\/runs\/([^/]+)\/queue\/([\w-]+)(\/send|\/steer)?$/);
   if (queueMatch) {

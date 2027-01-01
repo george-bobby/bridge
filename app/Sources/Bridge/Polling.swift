@@ -306,7 +306,10 @@ extension AppModel {
         case "identity": identity = d
         case "mobile": ConnectStore.shared.changed(d)
         case "schedules": ScheduleStore.shared.changed(d)
-        case "queue": withAnimation(M.snappy) { queues[d["runId"].string] = d["queue"].array }
+        case "queue":
+            // A row coming or going makes room; a reorder changes at once.
+            let next = d["queue"].array
+            if next.count == queues[d["runId"].string]?.count ?? 0 { queues[d["runId"].string] = next } else { withAnimation(M.snappy) { queues[d["runId"].string] = next } }
         case "suggestion": suggestions[d["runId"].string] = Suggestion(msgId: d["msgId"].string, text: d["text"].string)
         case "delta":
             // Tokens stream at dozens a second: patched into the chat held
