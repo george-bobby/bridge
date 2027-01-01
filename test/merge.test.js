@@ -36,13 +36,14 @@ function task(id, pr) {
 
 const merged = [];
 let how = "";
-// `states` gives a PR URL a state other than OPEN; `open` is what `gh pr list` finds open on the branch.
-const gh = (over = {}, repoAllows = {}, { states = {}, open = [] } = {}) => async (args) => {
+// `per` overrides one PR URL's fields; `open` is what `gh pr list` finds open on the branch.
+const gh = (over = {}, repoAllows = {}, { per = {}, open = [] } = {}) => async (args) => {
   if (args[1] === "merge") return merged.push(args[2]), (how = args[3]), "";
   if (args[1] === "list") return open.map((url) => ({ url }));
   if (args[0] === "repo") return repoAllows;
-  return { state: states[args[2]] || "OPEN", isDraft: false, mergeable: "MERGEABLE", headRefName: "alex/fix-login", isCrossRepository: false, number: 7, statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }], ...over };
+  return { state: "OPEN", isDraft: false, mergeable: "MERGEABLE", headRefName: "alex/fix-login", isCrossRepository: false, number: 7, statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }], ...over, ...per[args[2]] };
 };
+const landed = (...urls) => ({ per: Object.fromEntries(urls.map((u) => [u, { state: "MERGED" }])) });
 
 test("merges only with relay on, for any worker in the project", async () => {
   projects.update("default", { relay: false });
@@ -120,22 +121,28 @@ test("merges the first open PR: the report's primary, else the next one, else th
   assert.equal(merged.at(-1), pr7, "both open: the primary");
 
   task("t-second", `${pr7} ${pr8}`);
-  assert.strictEqual((await harness.merge("t-second", { gh: gh({}, {}, { states: { [pr7]: "MERGED" } }) })).url, pr8);
+  assert.strictEqual((await harness.merge("t-second", { gh: gh({}, {}, landed(pr7)) })).url, pr8);
   assert.equal(merged.at(-1), pr8);
 
   // The meta still points at the first, merged PR; the report names the second.
   task("t-stale", pr8);
   tasks.writeMeta("t-stale", { prUrl: pr7 });
-  assert.strictEqual((await harness.merge("t-stale", { gh: gh({}, {}, { states: { [pr7]: "MERGED" } }) })).url, pr8);
+  assert.strictEqual((await harness.merge("t-stale", { gh: gh({}, {}, landed(pr7)) })).url, pr8);
 
   // A second PR it never reported, found open on its branch.
   task("t-unreported", pr7);
-  assert.strictEqual((await harness.merge("t-unreported", { gh: gh({}, {}, { states: { [pr7]: "MERGED" }, open: [pr9] }) })).url, pr9);
+  assert.strictEqual((await harness.merge("t-unreported", { gh: gh({}, {}, { ...landed(pr7), open: [pr9] }) })).url, pr9);
   assert.deepStrictEqual(tasks.readMeta("t-unreported").prUrls, [pr9], "the chat tracks the PR it merged");
+
+  // Someone else's open PR linked to the chat doesn't stand in for its own.
+  task("t-linked", pr7);
+  store.setLinks("t-linked", { prs: [pr8] });
+  const linked = { per: { [pr7]: { state: "MERGED" }, [pr8]: { headRefName: "someone/else" } }, open: [pr9] };
+  assert.strictEqual((await harness.merge("t-linked", { gh: gh({}, {}, linked) })).url, pr9);
 
   merged.length = 0;
   task("t-none-open", pr7);
-  await assert.rejects(harness.merge("t-none-open", { gh: gh({}, {}, { states: { [pr7]: "MERGED" } }) }), /none of its PRs is open \(https:\/\/github\.com\/acme\/web\/pull\/7 merged\)/);
+  await assert.rejects(harness.merge("t-none-open", { gh: gh({}, {}, landed(pr7)) }), /none of its PRs is open \(https:\/\/github\.com\/acme\/web\/pull\/7 merged\)/);
   assert.deepStrictEqual(merged, []);
 });
 

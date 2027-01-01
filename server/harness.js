@@ -477,23 +477,26 @@ async function merge(taskId, { by = "", gh = ghJson } = {}) {
 const PR_FIELDS = "state,isDraft,mergeable,headRefName,isCrossRepository,statusCheckRollup,number,url";
 
 /**
- * The task's first open PR: its report's, primary first, then the others it
- * linked, then the newest open one on its branch (a second PR it never
- * reported). `seen` is each PR looked at that isn't open, with its state.
+ * The task's first open PR from its own branch: its report's, primary first,
+ * then the others it linked, then the newest open one on its branch (a second
+ * PR it never reported); else the first open one it names, which notOwnPr
+ * refuses. `seen` is each PR looked at that isn't open, with its state.
  */
 async function openPr(taskId, meta, gh) {
   const r = tasks.readReport(taskId);
   const known = [...new Set([...store.prLinks({}, { prUrls: r?.parsed.prUrls }), ...store.prLinks(store.loadRun(taskId) || {}, meta)])].filter((u) => /^https?:\/\//.test(u));
   const seen = [];
+  let other = null;
   for (const url of known) {
     const pr = await gh(["pr", "view", url, "--json", PR_FIELDS]);
-    if (pr.state === "OPEN") return { url, pr, seen };
-    seen.push(`${url} ${String(pr.state || "unknown").toLowerCase()}`);
+    if (pr.state !== "OPEN") seen.push(`${url} ${String(pr.state || "unknown").toLowerCase()}`);
+    else if (!pr.isCrossRepository && pr.headRefName === meta.branch) return { url, pr, seen };
+    else other = other || { url, pr };
   }
   const repo = meta.worktree && meta.branch ? repoKey(await tasks.git(["remote", "get-url", "origin"], meta.worktree).catch(() => "")) : "";
   const [found] = repo ? await gh(["pr", "list", "--repo", repo, "--head", meta.branch, "--state", "open", "--json", "url", "--limit", "1"]).catch(() => []) : [];
-  if (!found?.url) return { url: "", pr: null, seen };
-  return { url: found.url, pr: await gh(["pr", "view", found.url, "--json", PR_FIELDS]), seen };
+  if (found?.url) return { url: found.url, pr: await gh(["pr", "view", found.url, "--json", PR_FIELDS]), seen };
+  return { ...(other || { url: "", pr: null }), seen };
 }
 
 /**
