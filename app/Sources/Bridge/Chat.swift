@@ -1241,9 +1241,9 @@ struct Composer: View {
             Button { Attachment.pick().forEach { add($0) } } label: { ComposerChip(icon: "paperclip", text: "") }
                 .buttonStyle(.plain).help("Attach images or files (or paste / drop them here)")
             AgentModelPicker(agent: agent, modelId: value(agent == .claude ? "model" : "agentModel").string, effort: value("effort").string, fast: value("fast").bool, window: value("window").string,
-                             pick: { a, m, o in pickModel(a, m, was: agent, with: o) }, tune: { o in Task { await model.setOpts(runId, o) } }, compact: compact, bare: bare, adaptive: adaptiveLabel)
+                             pick: { a, m, o in pickModel(a, m, was: agent, with: o) }, tune: { o in retune(o) }, compact: compact, bare: bare, adaptive: adaptiveLabel)
                 .tourAnchor(Tour.chat("chat.model", run: runId, model))
-            AccessPicker(agent: agent, mode: value("permissionMode").string, compact: access ?? compact) { m in Task { await model.setOpts(runId, ["permissionMode": m]) } }
+            AccessPicker(agent: agent, mode: value("permissionMode").string, compact: access ?? compact) { m in retune(["permissionMode": m]) }
                 .tourAnchor(Tour.chat("chat.access", run: runId, model))
         }
     }
@@ -1291,10 +1291,16 @@ struct Composer: View {
     func pickModel(_ a: AgentKind, _ m: String, was: AgentKind, with opts: [String: Any] = [:]) {
         var patch: [String: Any] = opts.merging(["agent": a.rawValue]) { $1 }
         patch[a == .claude ? "model" : "agentModel"] = m
-        Task { await model.setOpts(runId, patch) }
         if a != was && model.runData(runId)["messages"].array.contains(where: { $0["role"].string == "assistant" }) {
-            model.say("Next turn goes to \(a.label), with a handoff briefing")
-        }
+            Task { await model.setOpts(runId, patch) }
+            model.say(model.inTurn(runId) ? "This turn finishes on \(was.label); the next goes to \(a.label), with a handoff briefing" : "Next turn goes to \(a.label), with a handoff briefing")
+        } else { retune(patch) }
+    }
+
+    /// A model, effort, speed, window or mode picked mid-turn applies from the next turn: the running one keeps what it started with.
+    func retune(_ patch: [String: Any]) {
+        Task { await model.setOpts(runId, patch) }
+        if model.inTurn(runId) { model.say("This turn keeps its settings; the next one uses the new ones") }
     }
 
     /// The draft is cleared only once the server has taken it, and only if

@@ -1166,7 +1166,7 @@ async function handle(req, res) {
         } else run.opts.agentModel = clean.agentModel || "";
         const labels = { claude: "Claude", codex: "Codex", cursor: "Cursor", devin: "Devin" };
         const label = labels[clean.agent];
-        const text = `Agent changed from ${labels[before]} to ${label}; the current turn will finish and the next turn will use ${label}`;
+        const text = `Agent changed from ${labels[before]} to ${label}; ${jobs.isRunning(id) ? "the current turn will finish and " : ""}the next turn will use ${label}`;
         const msg = store.appendMessage(run, { role: "event", phase: "agent", text });
         store.saveRun(run);
         bus.broadcast("message", { runId: id, message: msg });
