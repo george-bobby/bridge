@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 // A session's subagents and background commands (server/stream.js folds
-// Claude's task_* events into each message's `tasks`): the strip over the
+// Claude's task_* events into each message's `tasks`): the button over the
 // composer, its list, a card in the transcript where each one started, and
 // a tab per task with the subagent's own steps or the command's live output.
 
@@ -169,7 +169,7 @@ struct TaskMetrics: View {
     }
 }
 
-// MARK: - Strip over the composer
+// MARK: - Button over the composer
 
 /// What's running beside the chat and what Bridge watches for it (Watches.swift),
 /// one click from the list. Subagents lead; a background command counts only
@@ -178,7 +178,6 @@ struct TaskStrip: View {
     @Environment(AppModel.self) var model
     let runId: String
     @StateObject private var open = Box(false)
-    @StateObject private var hover = Box(false)
     @ObservedObject private var data = ComposerData.shared
     @ObservedObject private var schedules = ScheduleStore.shared
 
@@ -188,14 +187,9 @@ struct TaskStrip: View {
         let lastTurn = model.runData(runId)["messages"].array.last { $0["role"].string == "assistant" }?["tasks"].array.map(AgentTask.init) ?? []
         if !watches.isEmpty || !shown.commands.isEmpty || shown.agents.contains(where: \.running) || lastTurn.contains(where: \.isAgent) {
             Button { open.v.toggle() } label: { bar(agents: shown.agents, commands: shown.commands, watches: watches) }
-                .buttonStyle(Pressable())
-                .hoverBox(hover)
+                .buttonStyle(LButton(small: true))
                 .help("What runs beside this chat and what Bridge watches for it")
                 .popover(isPresented: $open.v, arrowEdge: .top) { TaskListPanel(runId: runId) { open.v = false }.environment(model) }
-                .padding(.horizontal, 44.z)
-                .frame(maxWidth: 920.z)
-                .frame(maxWidth: .infinity)
-                .transition(.opacity)
                 .onChange(of: data.snapshotOpen) { snapshot() }
         }
     }
@@ -236,45 +230,36 @@ struct TaskStrip: View {
     }
 
     func bar(agents: [AgentTask], commands: [AgentTask], watches: [Watch]) -> some View {
-        let shown = agents + commands
-        let live = shown.filter(\.running)
-        return HStack(spacing: 10.z) {
-            marks(shown, watches)
-            Text(TaskStrip.summary(agents: agents, commands: commands, watches: watches)).font(T.ui(12, .medium)).foregroundStyle(live.isEmpty && watches.isEmpty ? T.text2 : T.text).lineLimit(1).layoutPriority(1)
-            detail(live: live, watches: watches)
-            Spacer(minLength: 8.z)
-            Text(open.v ? "Hide" : "View").font(T.ui(11.5, .medium)).foregroundStyle(T.text3).fixedSize()
-            Image(systemName: "chevron.up").font(T.ui(9, .bold)).foregroundStyle(T.text3)
+        let live = (agents + commands).filter(\.running)
+        let line = Text(TaskStrip.summary(agents: agents, commands: commands, watches: watches)).foregroundStyle(live.isEmpty && watches.isEmpty ? T.text2 : T.text).lineLimit(1)
+        return HStack(spacing: 6.z) {
+            mark(live: live, watches: watches)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6.z) { line.fixedSize(); detail(live: live, watches: watches) }
+                line
+            }
+            Spacer(minLength: 4.z)
+            Image(systemName: "chevron.up").font(T.ui(8, .bold)).foregroundStyle(T.text3)
                 .rotationEffect(.degrees(open.v ? 180 : 0))
         }
-        .padding(.horizontal, 12.z).frame(height: 34.z)
-        .background(RoundedRectangle(cornerRadius: 9.z, style: .continuous).fill(hover.v || open.v ? T.hover : T.raised.opacity(0.85)))
-        .overlay(RoundedRectangle(cornerRadius: 9.z, style: .continuous).stroke(edge(live: live, watches: watches), lineWidth: 1))
-        .contentShape(Rectangle())
-        .animation(M.snappy, value: live.count)
+        .frame(maxWidth: .infinity)
     }
 
-    /// Up to three marks: the tasks', then the watches'.
-    func marks(_ shown: [AgentTask], _ watches: [Watch]) -> some View {
-        HStack(spacing: -6.z) {
-            ForEach(Array(shown.prefix(3))) { t in TaskMark(task: t, size: 20) }
-            ForEach(Array(watches.prefix(max(0, 3 - shown.count)))) { w in WatchMark(watch: w, size: 20) }
+    /// Live while a task runs; orange for a stuck turn or a heavy one on a busy Mac.
+    @ViewBuilder func mark(live: [AgentTask], watches: [Watch]) -> some View {
+        if !live.isEmpty { LiveIcon(size: 12) } else {
+            Image(systemName: "square.stack.3d.down.right").font(T.ui(11, .semibold))
+                .foregroundStyle(watches.contains { $0.kind == .stuck || $0.kind == .load } ? T.orange : T.text2)
         }
     }
 
     /// What the first running task is doing, else what a lone watch reads.
     @ViewBuilder func detail(live: [AgentTask], watches: [Watch]) -> some View {
         if let t = live.first {
-            Text(t.activity.isEmpty ? t.title : t.activity).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.tail)
+            Text(t.activity.isEmpty ? t.title : t.activity).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.tail)
         } else if watches.count == 1, let w = watches.first {
-            Text(w.status).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.tail)
+            Text(w.status).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.tail)
         }
-    }
-
-    /// Yellow while a task runs, orange for a stuck turn or a heavy one on a busy Mac, else the plain line: a watch is quiet.
-    func edge(live: [AgentTask], watches: [Watch]) -> Color {
-        if !live.isEmpty { return T.yellow.opacity(0.25) }
-        return watches.contains { $0.kind == .stuck || $0.kind == .load } ? T.orange.opacity(0.3) : T.line
     }
 }
 

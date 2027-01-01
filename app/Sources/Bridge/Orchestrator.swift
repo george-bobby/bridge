@@ -324,7 +324,7 @@ struct ChatAsks: View {
     var body: some View {
         HStack(spacing: 8.z) {
             PlanPill(runId: runId).layoutPriority(-1)
-            ContextHint(runId: runId).layoutPriority(-1)
+            TaskStrip(runId: runId).layoutPriority(-1)
             Spacer(minLength: 0)
             HStack(spacing: 6.z) {
                 if orchestrator {
