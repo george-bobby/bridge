@@ -86,8 +86,16 @@ extension AppModel {
         guard panes.indices.contains(focusedPane) else { panes = [Pane(run: id)]; focusedPane = 0; return }
         if panes[focusedPane].run == id { return }
         if let j = panes.firstIndex(where: { $0.run == id }) { focusedPane = j; return }
-        panes[focusedPane].run = id
-        if panes[focusedPane].tab != "changes" { panes[focusedPane].tab = "chat" }
+        showIn(focusedPane, run: id, tab: panes[focusedPane].tab == "changes" ? "changes" : "chat")
+    }
+
+    /// A pane's chat and tab in one write: two would let `claimLeftTabs` file
+    /// the old tab under the new chat.
+    func showIn(_ j: Int, run: String, tab: String) {
+        var p = panes[j]
+        p.run = run
+        p.tab = tab
+        panes[j] = p
     }
 
     func focusPane(_ j: Int) {
@@ -186,9 +194,11 @@ extension AppModel {
         !p.run.isEmpty && (isSplit ? p.details && detailsPane(p.run) == p.id : inspectorShown) && (p.tab == "chat" || p.tab == "changes")
     }
 
-    /// Side by side, a chat's details go under one pane: its first on the chat or Changes.
+    /// Side by side, a chat's details go under one pane: its first on the chat
+    /// or Changes, an expanded one before a minimized one (which has no drawer).
     func detailsPane(_ run: String) -> String? {
-        panes.first { $0.run == run && ($0.tab == "chat" || $0.tab == "changes") }?.id
+        let hosts = panes.filter { $0.run == run && ($0.tab == "chat" || $0.tab == "changes") }
+        return (hosts.first { !$0.collapsed } ?? hosts.first)?.id
     }
 
     /// The chat's details are open, under whichever pane has them.
@@ -335,7 +345,7 @@ extension AppModel {
         var t = target
         defer { panes[t].collapsed = false; focusedPane = t }
         guard let e, e != t else {
-            if e == nil { panes[t].run = run; panes[t].tab = tab }
+            if e == nil { showIn(t, run: run, tab: tab) }
             return
         }
         if let rest {
@@ -353,8 +363,7 @@ extension AppModel {
             if e < t { t -= 1 }
             panes[t].weight += w
         }
-        panes[t].run = run
-        panes[t].tab = tab
+        showIn(t, run: run, tab: tab)
     }
 
     /// Beside pane `t`: a pane of its own. Taken from a pane with other tabs,
