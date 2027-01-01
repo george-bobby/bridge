@@ -91,3 +91,54 @@ test("a git checkout, Bridge's data and anything outside home are left out", () 
   assert.deepStrictEqual(names(written.list(r, { dir: repo, id: ID })), [path.join("bridge", "data", "tasks", ID, "artifacts", "guide.html"), "other/edited.md"].sort());
   assert.deepStrictEqual(written.list({ ...r, kind: "orchestrator" }, { dir: repo, id: ID }), []);
 });
+
+test("another worktree of the chat's repo is labelled with its branch; scratch and cache folders are left out", async () => {
+  const main = path.join(home, "proj");
+  put(path.join(main, "README.md"));
+  const g = (...a) => execFileSync("git", ["-C", main, ...a], { stdio: "ignore" });
+  g("init", "-q", "-b", "main");
+  g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init");
+  // Wherever worktrees live: nothing here names a root, only `git worktree list`.
+  const mine = path.join(home, "trees", "proj", "core");
+  const sibling = path.join(home, "trees", "proj", "core-v2");
+  const nested = path.join(sibling, "local", "check");
+  g("worktree", "add", "-q", "-b", "core", mine);
+  g("worktree", "add", "-q", "-b", "core-v2", sibling);
+  g("worktree", "add", "-q", "--detach", nested);
+  const tmpdir = path.join(home, "scratch-tmp");
+  const before = process.env.TMPDIR;
+  process.env.TMPDIR = tmpdir;
+  try {
+    // A link to the sibling worktree: its file is still shown from that worktree's root.
+    fs.symlinkSync(sibling, path.join(home, "alias"));
+    put(path.join(sibling, "linked.md"));
+    const r = run(
+      [
+        edit(path.join(home, "alias", "linked.md")),
+        edit(put(path.join(sibling, "worldgen", "generator.py"))),
+        edit(put(path.join(nested, "ci.yml"))),
+        edit(put(path.join(main, "docs", "note.md"))),
+        edit(put(path.join(home, "Documents", "deck.md"))),
+        edit(put(path.join(tmpdir, "sample-task", "instruction.md"))),
+        edit(put(path.join(home, "Library", "Caches", "tool", "blob.json"))),
+        edit(put(path.join(home, ".cache", "uv", "wheel.txt"))),
+        edit(put(path.join(home, "notes", "__pycache__", "x.pyc"))),
+        edit(put(path.join(mine, "src", "own.py"))),
+      ],
+      mine,
+    );
+    const got = written.list(r, { dir: mine, id: ID, worktrees: await require("../server/tasks").worktreeList(mine) });
+    const by = Object.fromEntries(got.map((f) => [path.relative(home, f.path), f.worktree ? `${f.worktree.branch || "detached"}${f.worktree.main ? " (main)" : ""}` : ""]));
+    assert.deepStrictEqual(by, {
+      "trees/proj/core-v2/linked.md": "core-v2",
+      "trees/proj/core-v2/worldgen/generator.py": "core-v2",
+      "trees/proj/core-v2/local/check/ci.yml": "detached",
+      "proj/docs/note.md": "main (main)",
+      "Documents/deck.md": "",
+    });
+    assert.ok(got.every((f) => !f.worktree || f.path.startsWith(f.worktree.path + path.sep)), "each file's path is under the worktree it's labelled with, as sent");
+  } finally {
+    if (before === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = before;
+  }
+});

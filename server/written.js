@@ -22,6 +22,8 @@ const PACKAGES = new Set([".key", ".numbers", ".pages", ".rtfd"]);
 /** Commands that only read what they're given (`sed` unless `-i`). */
 const READERS = new Set(["cat", "less", "more", "head", "tail", "wc", "ls", "stat", "file", "grep", "rg", "find", "fd", "diff", "jq", "sed", "awk", "bat", "nl", "sort", "uniq", "cut", "xxd", "od", "strings", "shasum", "md5", "test", "[", "du", "mdls", "open", "realpath", "readlink", "basename", "dirname", "which", "source", "."]);
 const RUNNERS = new Set(["node", "python", "python3", "ruby", "perl", "osascript", "swift", "bash", "sh", "zsh", "deno", "bun", "tsx", "ts-node"]);
+/** Folders a tool fills on its own (caches, environments): what a session ran left them, not what it wrote. */
+const CACHES = new Set([".cache", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".venv", ".git", "node_modules"]);
 const MAX = 300;
 const CANDIDATES = 3000;
 
@@ -141,14 +143,16 @@ function tracked(file, top, memo) {
 }
 
 /**
- * `[{path, kind: "added"|"modified", size, mtime}]`, newest first: the files
- * the chat's tool calls named that exist now under the home folder, changed
- * since it began. Left out: `dir` when it is a git checkout (Changes lists
- * those from git), app bundles, Bridge's data (bar the
- * chat's own artifacts), and a file only a shell command named inside another
- * checkout (a pull rewrites those).
+ * `[{path, kind: "added"|"modified", size, mtime, worktree?}]`, newest first:
+ * the files the chat's tool calls named that exist now under the home folder,
+ * changed since it began. Left out: `dir` when it is a git checkout (Changes
+ * lists those from git), scratch and cache folders, app bundles, Bridge's
+ * data (bar the chat's own artifacts), and a file only a shell command named
+ * inside another checkout (a pull rewrites those). A file in another of
+ * `worktrees` (`git worktree list` of `dir`'s repo: `[{path, branch, main}]`)
+ * carries that one as `worktree`: another branch's checkout, shown apart.
  */
-function list(run, { dir = "", id = "" } = {}) {
+function list(run, { dir = "", id = "", worktrees = [] } = {}) {
   if (!run || run.kind === "orchestrator") return [];
   const since = (Number(run.createdAt) || 0) * 1000;
   const top = real(os.homedir());
@@ -156,6 +160,13 @@ function list(run, { dir = "", id = "" } = {}) {
   const checkout = dir && fs.existsSync(path.join(dir, ".git")) ? real(dir) : "";
   const data = real(env.dataDir);
   const own = id ? path.join(data, "tasks", id, "artifacts") : "";
+  const scratch = real(os.tmpdir());
+  const caches = path.join(top, "Library", "Caches");
+  // Deepest first: a worktree nested in another's folder claims its own files.
+  const trees = worktrees
+    .map((w) => ({ ...w, real: real(w.path) }))
+    .filter((w) => w.real !== checkout)
+    .sort((a, b) => b.real.length - a.real.length);
   const memo = new Map();
   const seen = new Set();
   const files = [];
@@ -173,11 +184,22 @@ function list(run, { dir = "", id = "" } = {}) {
     const at = real(p);
     // Under the home folder only: a scratch folder (/tmp, /var/folders) holds steps on the way, a system one what an update rewrote.
     if (!inside(at, top) || (checkout && inside(at, checkout))) continue;
+    // A TMPDIR inside the home folder (the home itself may sit in one, a test's scratch home).
+    if ((inside(at, scratch) && !inside(top, scratch)) || inside(at, caches)) continue;
     if (inside(at, data) && !(own && inside(at, own))) continue;
-    if (at.split(path.sep).some((part) => part === ".git" || part === "node_modules" || part.endsWith(".app"))) continue;
+    if (at.split(path.sep).some((part) => CACHES.has(part) || part.endsWith(".app"))) continue;
     if (!edited && !(own && inside(at, own)) && tracked(at, top, memo)) continue;
     if (files.some((f) => f.real === at)) continue;
-    files.push({ path: p, real: at, kind: st.birthtimeMs >= since ? "added" : "modified", size: st.size, mtime: Math.floor(st.mtimeMs / 1000) });
+    const tree = trees.find((w) => inside(at, w.real));
+    // In a worktree, both real: the app shows the file from the worktree's root, whatever link it was named through.
+    files.push({
+      path: tree ? at : p,
+      real: at,
+      kind: st.birthtimeMs >= since ? "added" : "modified",
+      size: st.size,
+      mtime: Math.floor(st.mtimeMs / 1000),
+      ...(tree ? { worktree: { path: tree.real, branch: tree.branch || "", main: !!tree.main } } : {}),
+    });
   }
   return files
     .sort((a, b) => b.mtime - a.mtime)
