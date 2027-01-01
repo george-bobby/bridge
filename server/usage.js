@@ -342,22 +342,26 @@ function proto(buf) {
  * status its /usage reads: UserStatus { email 7, plan_status 13 {
  * plan_info 1 { plan_name 2 }, plan_start 2 { seconds 1 }, acu_consumed 19,
  * acu_limit 20 } }. The limit is monthly (the CLI: "wait for the limit to
- * reset next month") but the CLI names no reset: the cycle starts on the 1st
- * at plan_start's time of day, where its cached totals reset and match its
- * own per-message ACUs. */
+ * reset next month") but the CLI names no reset: the cycle starts each month
+ * on plan_start's day of month and time of day (plan_start Sep 4 08:00 UTC:
+ * Dec 4 08:00 to Jan 4 08:00, as Devin's dashboard shows), on a month's last
+ * day when it has no such day. */
 function devinResult(cache, now = Date.now()) {
   const u = proto(Buffer.from(String(cache.payload || ""), "base64"));
   const sub = (f, n) => (f[n] && Buffer.isBuffer(f[n][0]) ? proto(f[n][0]) : {});
   const str = (f, n) => (f[n] && Buffer.isBuffer(f[n][0]) ? f[n][0].toString("utf8") : "");
   const dbl = (f, n) => (f[n] && Buffer.isBuffer(f[n][0]) && f[n][0].length === 8 ? f[n][0].readDoubleLE(0) : 0);
   const s = sub(u, 13);
-  const tod = ((Number((sub(s, 2)[1] || [])[0]) || 0) % 86400) * 1000;
-  const first = (t, months) => {
+  const anchor = new Date((Number((sub(s, 2)[1] || [])[0]) || 0) * 1000);
+  const tod = anchor.getTime() - Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth(), anchor.getUTCDate());
+  const cycle = (t, months) => {
     const d = new Date(t);
-    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + months, 1) + tod;
+    const y = d.getUTCFullYear();
+    const m = d.getUTCMonth() + months;
+    return Date.UTC(y, m, Math.min(anchor.getUTCDate(), new Date(Date.UTC(y, m + 1, 0)).getUTCDate())) + tod;
   };
-  const start = first(now, 0) <= now ? first(now, 0) : first(now, -1);
-  const end = first(start, 1);
+  const start = cycle(now, 0) <= now ? cycle(now, 0) : cycle(now, -1);
+  const end = cycle(start, 1);
   const fetched = Number(cache.fetched_at_secs) * 1000 || null;
   const current = fetched >= start;
   const used = dbl(s, 19);
