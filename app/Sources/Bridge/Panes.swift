@@ -12,7 +12,9 @@ import UniformTypeIdentifiers
 // otherwise). The focused pane is the route's session and `model.chatTab`,
 // so shortcuts act on it. No two panes show the same (session, tab): a web
 // view or a terminal can only live in one place, and two composers on one
-// chat would only confuse.
+// chat would only confuse. Nor do two strips list one: a chat in two panes
+// splits its tabs between them (`tabOwner`), and the second pane beside the
+// first shares its header rather than repeat the title (`PaneHeader.continued`).
 
 struct Pane: Identifiable, Hashable {
     let id = UUID().uuidString
@@ -31,12 +33,23 @@ enum PaneEdge { case leading, trailing, center }
 struct DropZone: Equatable { let pane: String; let edge: PaneEdge }
 
 /// What a drag carries: a sidebar session is its bare id (`.draggable(s.id)`),
-/// a tab or pane header is `bridge-tab:<run>\t<tab>`.
+/// a tab is `bridge-tab:<run>\t<tab>`, a pane header or strip the whole pane,
+/// `bridge-pane:<pane id>`.
 enum PanePayload {
     static let prefix = "bridge-tab:"
+    static let panePrefix = "bridge-pane:"
     static func tab(_ run: String, _ tab: String) -> String { prefix + run + "\t" + tab }
+    static func pane(_ id: String) -> String { panePrefix + id }
+
+    static func paneId(_ raw: String) -> String? {
+        raw.hasPrefix(panePrefix) ? String(raw.dropFirst(panePrefix.count)) : nil
+    }
 
     @MainActor static func parse(_ raw: String, in model: AppModel) -> (run: String, tab: String)? {
+        if let id = paneId(raw) {
+            guard let j = model.pane(id) else { return nil }
+            return (model.panes[j].run, model.panes[j].tab)
+        }
         if raw.hasPrefix(prefix) {
             let parts = raw.dropFirst(prefix.count).split(separator: "\t", maxSplits: 1).map(String.init)
             guard parts.count == 2, !parts[0].isEmpty else { return nil }
@@ -94,20 +107,94 @@ extension AppModel {
         }
     }
 
-    /// A tab clicked in a pane's own strip: shown in that pane, unless
-    /// another pane already shows it (then that pane takes focus).
+    /// A tab clicked in a pane's own strip (or opened from its + menu): shown
+    /// in that pane, unless another pane has it (then it shows there, focused).
     func showTab(_ key: String, of run: String, in paneId: String?) {
         guard let paneId, let j = pane(paneId) else { return showTab(key, of: run) }
         if panes[j].tab == key { return focusPane(j) }
-        if let k = panes.firstIndex(where: { $0.run == run && $0.tab == key }) { return focusPane(k) }
+        if let k = tabClaim(run, key), k != j { return show(key, at: k) }
         panes[j].tab = key
         focusPane(j)
+    }
+
+    private func show(_ key: String, at j: Int) {
+        if panes[j].tab != key { panes[j].tab = key }
+        focusPane(j)
+    }
+
+    // MARK: each tab in one strip
+
+    /// Every tab a chat has open, in its strip's order.
+    func sessionTabs(_ run: String) -> [String] {
+        var out = ["chat", "changes"]
+        if terminalTabs.contains(run) { out.append("term") }
+        out += (browserTabs[run] ?? []).map { "web-\($0.id)" }
+        out += (taskTabs[run] ?? []).map { "task-\($0)" }
+        out += (artifactTabs[run] ?? []).map { "art-\($0)" }
+        return out
+    }
+
+    /// The pane a tab is in: the one showing it, else the one of its chat that showed it last.
+    func tabClaim(_ run: String, _ tab: String) -> Int? {
+        if let j = panes.firstIndex(where: { $0.run == run && $0.tab == tab }) { return j }
+        guard let id = tabHomes[run + "\t" + tab], let j = pane(id), panes[j].run == run else { return nil }
+        return j
+    }
+
+    /// The pane whose strip lists a tab: where it is (`tabClaim`), else with
+    /// the chat's own tab (a tab never shown yet), else the chat's first pane.
+    func tabOwner(_ run: String, _ tab: String) -> Int? {
+        tabClaim(run, tab) ?? tabClaim(run, "chat") ?? panes.firstIndex { $0.run == run }
+    }
+
+    /// The tabs in a pane's strip: all of its chat's when no other pane shows
+    /// that chat, else only the ones it owns.
+    func paneTabs(_ p: Pane) -> [String] {
+        let all = sessionTabs(p.run)
+        guard panes.filter({ $0.run == p.run }).count > 1 else { return all }
+        return all.filter { t in tabOwner(p.run, t).map { panes[$0].id == p.id } ?? true }
+    }
+
+    /// What pane `j` shows once `tab` leaves it: another of its own tabs (the
+    /// chat or Changes first), or nil when it has none left.
+    func nextTab(_ j: Int, without tab: String) -> String? {
+        let rest = paneTabs(panes[j]).filter { $0 != tab }
+        return ["chat", "changes"].first(where: rest.contains) ?? rest.last
+    }
+
+    /// Records the tab a pane switched away from as that pane's, and forgets a
+    /// pane's tabs once it shows another chat (`panes`' didSet).
+    func claimLeftTabs(_ old: [Pane]) {
+        for o in old where !o.run.isEmpty {
+            guard let n = panes.first(where: { $0.id == o.id }) else { continue }
+            if n.run != o.run {
+                tabHomes = tabHomes.filter { $0.value != o.id }
+            } else if n.tab != o.tab {
+                tabHomes[o.run + "\t" + o.tab] = o.id
+            }
+        }
+    }
+
+    /// A pane moved off with one tab leaves the rest of its tabs to the pane standing in for it.
+    private func rehome(_ from: String, to: String, except tab: String) {
+        for (k, v) in tabHomes where v == from && !k.hasSuffix("\t" + tab) { tabHomes[k] = to }
     }
 
     /// The details are for a chat and its changes; a browser or terminal
     /// wants the room. One pane follows ⌥⌘I; side by side, each pane its own.
     func paneShowsDetails(_ p: Pane) -> Bool {
-        !p.run.isEmpty && (isSplit ? p.details : inspectorShown) && (p.tab == "chat" || p.tab == "changes")
+        !p.run.isEmpty && (isSplit ? p.details && detailsPane(p.run) == p.id : inspectorShown) && (p.tab == "chat" || p.tab == "changes")
+    }
+
+    /// Side by side, a chat's details go under one pane: its first on the chat or Changes.
+    func detailsPane(_ run: String) -> String? {
+        panes.first { $0.run == run && ($0.tab == "chat" || $0.tab == "changes") }?.id
+    }
+
+    /// The chat's details are open, under whichever pane has them.
+    func detailsShown(_ run: String) -> Bool {
+        guard isSplit else { return inspectorShown }
+        return detailsPane(run).flatMap(pane).map { paneShowsDetails(panes[$0]) } ?? false
     }
 
     /// By id, as the server names them (projects.js `isOrchestrator`): no scan of
@@ -116,21 +203,24 @@ extension AppModel {
 
     /// ⌥⌘I, the title's info button and a pane's drawer: that pane's details (one
     /// pane: the column). On a browser, terminal or task tab they open on the
-    /// session's chat: only the chat and Changes show them.
+    /// session's chat: only the chat and Changes show them, and side by side
+    /// only under one pane of it (`detailsPane`).
     func toggleDetails(_ paneId: String? = nil) {
         guard let j = paneId.flatMap(pane) ?? (panes.indices.contains(focusedPane) ? focusedPane : nil) else { return inspectorShown.toggle() }
         var p = panes[j]
-        if isChatRoute, !p.run.isEmpty, p.tab != "chat" && p.tab != "changes" {
+        let onChat = p.tab == "chat" || p.tab == "changes"
+        if isChatRoute, !p.run.isEmpty, !onChat || (isSplit && detailsPane(p.run) != p.id) {
             // The chat may already be in another pane: its details open there.
-            if let k = panes.firstIndex(where: { $0.run == p.run && ($0.tab == "chat" || $0.tab == "changes") }) {
-                focusPane(k)
+            if let k = detailsPane(p.run).flatMap(pane) {
+                if !onChat { focusPane(k) }
                 p = panes[k]
             } else {
                 showTab("chat", of: p.run, in: isSplit ? p.id : nil)
-                guard let k = pane(p.id) else { return }
+                guard let k = tabClaim(p.run, "chat") else { return }
                 p = panes[k]
             }
-            if paneShowsDetails(p) { return }
+            // ⌥⌘I from another tab shows them; a pane's info button toggles them.
+            if !onChat && paneId == nil && paneShowsDetails(p) { return }
         }
         flipDetails(isSplit ? p.id : nil)
     }
@@ -180,21 +270,23 @@ extension AppModel {
         if let t = try? await API.get("/api/tasks/\(API.q(run))") { taskCache[run] = t }
     }
 
-    /// Switch to a tab of a session: focus the pane already showing it,
-    /// otherwise show it in that session's pane.
+    /// Switch to a tab of a session: in the pane that has it (`tabClaim`),
+    /// otherwise the focused pane when it's on that session, else its first.
     func showTab(_ key: String, of run: String) {
-        if let j = panes.firstIndex(where: { $0.run == run && $0.tab == key }) { return focusPane(j) }
+        if let j = tabClaim(run, key) { return show(key, at: j) }
         if panes.indices.contains(focusedPane), panes[focusedPane].run == run { chatTab = key; return }
-        if let j = panes.firstIndex(where: { $0.run == run }) { panes[j].tab = key; return focusPane(j) }
+        if let j = panes.firstIndex(where: { $0.run == run }) { return show(key, at: j) }
         chatTab = key
     }
 
-    /// A tab went away (closed browser or terminal): panes on it close when
-    /// that session's chat is already on screen, else fall back to the chat.
+    /// A tab went away (closed browser, terminal, task or artifact): a pane on
+    /// it shows another of its own tabs, or closes when it has none left.
     func vacate(_ run: String, _ tab: String) {
         for p in panes where p.run == run && p.tab == tab {
-            if isSplit && panes.contains(where: { $0.run == run && $0.tab == "chat" }) { closePane(p.id) }
-            else if let j = pane(p.id) { panes[j].tab = "chat" }
+            guard let j = pane(p.id) else { continue }
+            if let next = nextTab(j, without: tab) { panes[j].tab = next }
+            else if isSplit { closePane(p.id) }
+            else { panes[j].tab = "chat" }
         }
     }
 
@@ -220,65 +312,103 @@ extension AppModel {
         if panes.indices.contains(focusedPane) { closePane(panes[focusedPane].id) }
     }
 
-    /// Put (run, tab) beside `target` or into it. Content already on screen
-    /// moves rather than duplicates; dragging a pane's own tab to its edge
-    /// leaves that pane on the session's chat (or Changes, for the chat).
+    /// Put (run, tab) beside `target` or into it. A tab moves, never
+    /// duplicates: the pane it leaves keeps its other tabs and shows one of
+    /// them (`nextTab`), or goes when it has none left.
     func dropInPane(run: String, tab: String, at target: String, edge: PaneEdge) {
-        guard var t = pane(target) else { return }
+        guard let t = pane(target) else { return }
         if tab.hasPrefix("web-") && !(browserTabs[run] ?? []).contains(where: { "web-\($0.id)" == tab }) { return }
         if tab.hasPrefix("task-") && !(taskTabs[run] ?? []).contains(String(tab.dropFirst(5))) { taskTabs[run, default: []].append(String(tab.dropFirst(5))) }
         if tab.hasPrefix("art-") && !(artifactTabs[run] ?? []).contains(String(tab.dropFirst(4))) { artifactTabs[run, default: []].append(String(tab.dropFirst(4))) }
         if tab == "term" { terminalTabs.insert(run) }
+        let existing = panes.firstIndex { $0.run == run && $0.tab == tab }
+        let rest = existing.flatMap { nextTab($0, without: tab) }
         withAnimation(M.snappy) {
-            let existing = panes.firstIndex { $0.run == run && $0.tab == tab }
+            if edge == .center { dropInto(t, run: run, tab: tab, from: existing, rest: rest) } else { dropBeside(t, run: run, tab: tab, edge: edge, from: existing, rest: rest) }
+        }
+        focusPane(focusedPane)
+    }
+
+    /// Into pane `t`: it shows the tab. The pane it came from shows its next
+    /// tab, or goes (into `t`'s room; a pane of another chat moves in as itself).
+    private func dropInto(_ target: Int, run: String, tab: String, from e: Int?, rest: String?) {
+        var t = target
+        defer { panes[t].collapsed = false; focusedPane = t }
+        guard let e, e != t else {
+            if e == nil { panes[t].run = run; panes[t].tab = tab }
+            return
+        }
+        if let rest {
+            panes[e].tab = rest
+        } else if panes[t].run != run {
             // A pane already on screen moves as itself (same id): a new one
             // would rebuild its whole chat, a long stall on every move.
-            var placed = Pane(run: run, tab: tab)
-            if edge == .center {
-                if let e = existing, e != t {
-                    placed = panes.remove(at: e)
-                    if e < t { t -= 1 }
-                    placed.weight += panes[t].weight
-                    panes[t] = placed
-                } else {
-                    panes[t].run = run
-                    panes[t].tab = tab
-                }
-                panes[t].collapsed = false
-                focusedPane = t
-                return
-            }
-            if let e = existing {
-                if e == t {
-                    let other = tab == "chat" ? "changes" : "chat"
-                    if panes.contains(where: { $0.run == run && $0.tab == other }) {
-                        if !isSplit { return }
-                        // Both of this session's views are up: just move the pane.
-                        let moved = panes.remove(at: e)
-                        let at = min(edge == .leading ? 0 : panes.count, panes.count)
-                        panes.insert(moved, at: at)
-                        focusedPane = at
-                        return
-                    }
-                    placed = panes[t]
-                    placed.collapsed = false
-                    placed.details = false
-                    panes[t] = Pane(run: run, tab: other, weight: placed.weight, details: panes[t].details)
-                } else {
-                    placed = panes.remove(at: e)
-                    placed.collapsed = false
-                    if e < t { t -= 1 }
-                }
-            }
-            guard panes.count < Self.maxPanes else {
-                say("Up to \(Self.maxPanes) panes side by side", bad: true)
-                return
-            }
-            // A new split evens the row out; the divider tunes it from there.
-            let at = edge == .leading ? t : t + 1
-            panes.insert(placed, at: at)
-            for i in panes.indices { panes[i].weight = 1 }
+            var placed = panes.remove(at: e)
+            if e < t { t -= 1 }
+            placed.weight += panes[t].weight
+            panes[t] = placed
+            return
+        } else {
+            let w = panes.remove(at: e).weight
+            if e < t { t -= 1 }
+            panes[t].weight += w
+        }
+        panes[t].run = run
+        panes[t].tab = tab
+    }
+
+    /// Beside pane `t`: a pane of its own. Taken from a pane with other tabs,
+    /// that pane moves with it as itself (its view kept) and a new one stays
+    /// in its place with the rest; with none, the pane itself moves.
+    private func dropBeside(_ target: Int, run: String, tab: String, edge: PaneEdge, from e: Int?, rest: String?) {
+        var t = target
+        var placed = Pane(run: run, tab: tab)
+        guard e != nil && rest == nil || panes.count < Self.maxPanes else {
+            return say("Up to \(Self.maxPanes) panes side by side", bad: true)
+        }
+        if let e, let rest {
+            placed = panes[e]
+            let stay = Pane(run: run, tab: rest, weight: placed.weight, details: placed.details, collapsed: placed.collapsed)
+            panes[e] = stay
+            rehome(placed.id, to: stay.id, except: tab)
+            placed.collapsed = false
+            placed.details = false
+        } else if let e, e == t {
+            // Its only tab, onto its own edge: the pane goes to that end of the row.
+            guard isSplit else { return }
+            let moved = panes.remove(at: e)
+            let at = edge == .leading ? 0 : panes.count
+            panes.insert(moved, at: at)
             focusedPane = at
+            return
+        } else if let e {
+            placed = panes.remove(at: e)
+            placed.collapsed = false
+            if e < t { t -= 1 }
+        }
+        // A new split evens the row out; the divider tunes it from there.
+        let at = edge == .leading ? t : t + 1
+        panes.insert(placed, at: at)
+        for i in panes.indices { panes[i].weight = 1 }
+        focusedPane = at
+    }
+
+    /// A whole pane dragged by its header or strip: beside `target`, or into
+    /// it, where a pane of the same chat takes its tabs and it goes.
+    func dropPane(_ id: String, at target: String, edge: PaneEdge) {
+        guard let s = pane(id), let t = pane(target), s != t || edge != .center else { return }
+        let moving = panes[s]
+        withAnimation(M.snappy) {
+            if edge == .center, panes[t].run == moving.run {
+                for (k, v) in tabHomes where v == moving.id { tabHomes[k] = panes[t].id }
+                let shown = moving.tab
+                closePane(moving.id)
+                if let k = pane(target) { panes[k].tab = shown; focusedPane = k }
+            } else if edge == .center {
+                dropInto(t, run: moving.run, tab: moving.tab, from: s, rest: nil)
+            } else {
+                dropBeside(t, run: moving.run, tab: moving.tab, edge: edge, from: s, rest: nil)
+            }
         }
         focusPane(focusedPane)
     }
@@ -457,6 +587,13 @@ struct PaneArea: View {
         return out
     }
 
+    /// Pane `i` shows the chat of the pane to its left, both open: they share
+    /// one title row (`PaneHeader.continued`).
+    static func continues(_ panes: [Pane], _ i: Int, strip: Set<String>) -> Bool {
+        i > 0 && !panes[i].run.isEmpty && panes[i - 1].run == panes[i].run
+            && !strip.contains(panes[i].id) && !strip.contains(panes[i - 1].id)
+    }
+
     var body: some View {
         GeometryReader { g in
             let panes = model.panes
@@ -468,12 +605,13 @@ struct PaneArea: View {
             let usable = max(g.size.width - gaps - strips, 1)
             HStack(spacing: 0) {
                 ForEach(Array(panes.enumerated()), id: \.element.id) { i, p in
+                    let shared = Self.continues(panes, i, strip: strip)
                     if i > 0 {
                         PaneDivider(left: panes[i - 1].id, right: p.id, usable: usable, total: total,
-                                    fixed: strip.contains(p.id) || strip.contains(panes[i - 1].id))
+                                    fixed: strip.contains(p.id) || strip.contains(panes[i - 1].id), shared: shared)
                     }
                     let w = strip.contains(p.id) ? Self.stripWidth : usable * p.weight / total
-                    PaneView(pane: p, index: i, width: w, strip: strip.contains(p.id))
+                    PaneView(pane: p, index: i, width: w, strip: strip.contains(p.id), continued: shared)
                         .frame(width: w)
                         .clipped()
                         .transition(.opacity)
@@ -492,6 +630,8 @@ struct PaneDivider: View {
     let total: CGFloat
     /// Next to a minimized strip: a plain hairline, nothing to resize.
     var fixed = false
+    /// Between two panes of one chat: no line through their shared title row.
+    var shared = false
     @StateObject private var hover = Box(false)
     @StateObject private var start = Box<(CGFloat, CGFloat)?>(nil)
 
@@ -505,6 +645,8 @@ struct PaneDivider: View {
 
     var handle: some View {
         Rectangle().fill(hover.v || start.v != nil ? T.accent.opacity(0.7) : T.line)
+            .padding(.top, shared ? PaneHeader.titleHeight : 0)
+            .background(T.panel)
             .frame(width: 1)
             .overlay {
                 Color.clear.frame(width: 9.z).contentShape(Rectangle())
@@ -622,13 +764,16 @@ struct PaneView: View {
     let width: CGFloat
     /// Shown as a strip: minimized, or squeezed out (`PaneArea.strips`).
     var strip = false
+    /// Its title row continues the pane to its left (`PaneArea.continues`).
+    var continued = false
 
     static func narrow(_ width: CGFloat) -> Bool { width < 430.z }
 
     var focused: Bool { model.focusedPane == index }
     var details: Bool { model.isSplit && model.paneShowsDetails(pane) }
-    /// Side by side, a chat or its changes keep the details folded under them.
-    var drawer: Bool { model.isSplit && !pane.run.isEmpty && (pane.tab == "chat" || pane.tab == "changes") }
+    /// Side by side, a chat or its changes keep the details folded under them
+    /// (under one pane of the chat, `detailsPane`).
+    var drawer: Bool { model.isSplit && !pane.run.isEmpty && model.detailsPane(pane.run) == pane.id }
 
     var body: some View {
         ZStack {
@@ -662,7 +807,7 @@ struct PaneView: View {
 
     var full: some View {
         VStack(spacing: 0) {
-            if model.isSplit { PaneHeader(pane: pane, focused: focused, width: width).transition(.opacity) }
+            if model.isSplit { PaneHeader(pane: pane, focused: focused, width: width, continued: continued).transition(.opacity) }
             ZStack { PaneContent(run: pane.run, tab: pane.tab).id(pane.run + "|" + pane.tab) }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
@@ -679,63 +824,106 @@ struct PaneView: View {
 }
 
 /// A split pane's own header: what it shows, its tabs and its controls, so
-/// each pane reads (and works) as a chat of its own.
+/// each pane reads (and works) as a chat of its own. A pane right after one
+/// of the same chat continues that pane's title row instead (`continued`):
+/// one header across both, each with its own tabs under it.
 struct PaneHeader: View {
     @Environment(AppModel.self) var model
     let pane: Pane
     let focused: Bool
     let width: CGFloat
+    /// The pane to its left shows the same chat: its title row carries the
+    /// chat's title and actions, and this one only the pane's own controls.
+    var continued = false
+
+    static var titleHeight: CGFloat { 40.z }
 
     var narrow: Bool { PaneView.narrow(width) }
 
     var body: some View {
+        let s = model.sessions.first { $0.id == pane.run }
         VStack(spacing: 0) {
-            titleRow
-            SessionTabs(runId: pane.run, session: model.sessions.first { $0.id == pane.run }, pane: pane, narrow: narrow)
+            titleRow(s)
+            SessionTabs(runId: pane.run, session: s, pane: pane, narrow: narrow)
         }
         .overlay(alignment: .top) {
             Rectangle().fill(T.accent).frame(height: 2.z).opacity(focused ? 1 : 0)
         }
     }
 
-    var titleRow: some View {
-        let s = model.sessions.first { $0.id == pane.run }
-        return HStack(spacing: 8.z) {
-            HStack(spacing: 8.z) {
-                if let s {
-                    SessionIcon(session: s, size: 13)
-                    if !narrow && !s.issueKey.isEmpty && !model.noLinear(s) && !s.title.hasPrefix(s.issueKey) {
-                        Text(s.issueKey).font(T.mono(11.5)).foregroundStyle(T.text3).fixedSize()
-                    }
-                }
-                Text(model.sessionTitle(pane.run))
-                    .font(T.ui(13, .semibold)).foregroundStyle(focused ? T.text : T.text2)
-                    .lineLimit(1).truncationMode(.tail)
-                Spacer(minLength: 6.z)
-            }
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .onTapGesture { if let j = model.pane(pane.id) { model.focusPane(j) } }
-            .onDrag { NSItemProvider(object: PanePayload.tab(pane.run, pane.tab) as NSString) }
-            .help("Drag onto another pane's edge to move it")
-            controls(s)
+    func titleRow(_ s: Session?) -> some View {
+        HStack(spacing: 8.z) {
+            handle(s)
+            if let s, !continued { actions(s) }
+            controls(continued ? nil : s)
         }
         .padding(.leading, 14.z).padding(.trailing, 8.z)
-        .frame(height: 40.z)
+        .frame(height: Self.titleHeight)
+    }
+
+    /// The title, or a continued pane's empty stretch: click to focus the
+    /// pane, drag to move it with all its tabs.
+    func handle(_ s: Session?) -> some View {
+        HStack(spacing: 8.z) {
+            if !continued { title(s) }
+            Spacer(minLength: 6.z)
+        }
+        .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture { if let j = model.pane(pane.id) { model.focusPane(j) } }
+        .onDrag { NSItemProvider(object: PanePayload.pane(pane.id) as NSString) }
+        .help("Drag onto another pane's edge to move it")
+    }
+
+    @ViewBuilder func title(_ s: Session?) -> some View {
+        if let s {
+            SessionIcon(session: s, size: 13)
+            if !narrow && !s.issueKey.isEmpty && !model.noLinear(s) && !s.title.hasPrefix(s.issueKey) {
+                Text(s.issueKey).font(T.mono(11.5)).foregroundStyle(T.text3).fixedSize()
+            }
+        }
+        Text(model.sessionTitle(pane.run))
+            .font(T.ui(13, .semibold)).foregroundStyle(focused ? T.text : T.text2)
+            .lineLimit(1).truncationMode(.tail)
+            .onTapGesture(count: 2) { if let s { model.renameChat(s) } }
+        if let s, !s.isOrchestrator {
+            let on = model.detailsShown(pane.run)
+            IconButton(icon: on ? "info.circle.fill" : "info.circle", help: "\(on ? "Hide" : "Show") details (\(KeyMap.shared.label("details")))", size: B.small, on: on) {
+                model.toggleDetails(pane.id)
+            }
+        }
+    }
+
+    /// What the single chat's header has beside its ⋯: wide enough, here
+    /// too; narrow, they're in the ⋯ (`SessionMenu.ownHeader`).
+    @ViewBuilder func actions(_ s: Session) -> some View {
+        if !narrow {
+            HStack(spacing: 4.z) {
+                if s.archived {
+                    Button { Task { await model.setArchived(s.id, false) } } label: { Label("Unarchive", systemImage: "tray.and.arrow.up") }
+                        .buttonStyle(LButton(small: true))
+                        .help("This chat is archived")
+                }
+                OpenInButton(session: s, size: B.small)
+                IconButton(icon: s.pinned ? "pin.fill" : "pin", help: s.pinned ? "Unpin from sidebar" : "Pin to sidebar", size: B.small) { Task { await model.setPinned(s.id, !s.pinned) } }
+            }
+        }
     }
 
     @ViewBuilder func controls(_ s: Session?) -> some View {
         HStack(spacing: 1) {
-            MoreMenu(size: B.small) {
-                if narrow {
-                    Section {
-                        Button { model.collapsePane(pane.id) } label: { Label("Minimize Pane", systemImage: "arrow.right.and.line.vertical.and.arrow.left") }
-                            .disabled(model.panes.filter { !$0.collapsed }.count < 2)
+            if s != nil || narrow {
+                MoreMenu(size: B.small) {
+                    if narrow {
+                        Section {
+                            Button { model.collapsePane(pane.id) } label: { Label("Minimize Pane", systemImage: "arrow.right.and.line.vertical.and.arrow.left") }
+                                .disabled(model.panes.filter { !$0.collapsed }.count < 2)
+                        }
                     }
-                }
-                if let s {
-                    if !s.permalink.isEmpty { Section { Button { model.openThread(s.permalink) } label: { Label("Read the Slack Thread", systemImage: "number") } } }
-                    SessionMenu(session: s, inChat: true)
+                    if let s {
+                        if !s.permalink.isEmpty { Section { Button { model.openThread(s.permalink) } label: { Label("Read the Slack Thread", systemImage: "number") } } }
+                        SessionMenu(session: s, inChat: true, ownHeader: !narrow)
+                    }
                 }
             }
             if !narrow {
@@ -780,7 +968,7 @@ struct CollapsedPane: View {
         .background(hover.v ? T.hover.opacity(0.5) : T.bg.opacity(0.35))
         .contentShape(Rectangle())
         .onTapGesture { expand() }
-        .onDrag { NSItemProvider(object: PanePayload.tab(pane.run, pane.tab) as NSString) }
+        .onDrag { NSItemProvider(object: PanePayload.pane(pane.id) as NSString) }
         .hoverBox(hover)
         .help("Expand \(model.sessionTitle(pane.run))")
     }
@@ -1014,7 +1202,7 @@ extension AppModel {
             paneDragActive = false
             return false
         }
-        dropInPane(run: run, tab: tab, at: pane, edge: edge)
+        if let id = PanePayload.paneId(raw) { dropPane(id, at: pane, edge: edge) } else { dropInPane(run: run, tab: tab, at: pane, edge: edge) }
         paneDragActive = false
         return true
     }

@@ -160,9 +160,7 @@ extension AppModel {
     func openAsk(_ run: String, _ id: String = "") {
         if isOrchestratorRun(run) { panelCollapsed = false }
         open(run)
-        if let j = panes.firstIndex(where: { $0.run == run }), panes[j].tab != "chat" {
-            panes[j].tab = "chat"
-        }
+        if !isOrchestratorRun(run) { showTab("chat", of: run) }
         askFolded.remove(run)
         askFocus = AskFocus(run: run, id: id)
     }

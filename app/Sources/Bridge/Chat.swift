@@ -43,11 +43,9 @@ struct ChatView: View {
         .animation(M.snappy, value: model.isSplit)
         .task(id: id) {
             let tab = model.chatTab
-            let known = tab == "chat" || tab == "changes" || (tab == "term" && model.terminalTabs.contains(id))
-                || (model.browserTabs[id] ?? []).contains(where: { "web-\($0.id)" == tab })
-                || (model.taskTabs[id] ?? []).contains(where: { "task-\($0)" == tab })
-                || (model.artifactTabs[id] ?? []).contains(where: { "art-\($0)" == tab })
-            if !known { model.chatTab = "chat" }
+            if !model.sessionTabs(id).contains(tab), model.panes.indices.contains(model.focusedPane) {
+                model.chatTab = model.nextTab(model.focusedPane, without: tab) ?? "chat"
+            }
         }
         // Each agent has its own slash commands: the list follows the chat's agent.
         .task(id: "\(id) \(model.agentFor(id).rawValue)") { await model.loadCommands(for: id) }
@@ -125,7 +123,7 @@ struct ChatView: View {
                 IconButton(icon: s.pinned ? "pin.fill" : "pin", help: s.pinned ? "Unpin from sidebar" : "Pin to sidebar") { Task { await model.setPinned(s.id, !s.pinned) } }
                 MoreMenu {
                     if !s.permalink.isEmpty { Button { model.openThread(s.permalink) } label: { Label("Read the Slack Thread", systemImage: "number") } }
-                    SessionMenu(session: s, inChat: true)
+                    SessionMenu(session: s, inChat: true, ownHeader: true)
                 }
             }
         }
@@ -159,42 +157,23 @@ struct SessionTabs: View {
         return need.z > room.v
     }
 
+    /// The tabs in this strip: every one the chat has open, or side by side
+    /// only this pane's (`AppModel.paneTabs`), so no tab is listed twice.
+    var keys: [String] { pane.map { model.paneTabs($0) } ?? model.sessionTabs(runId) }
+
     /// Every tab's label, in the strip's order (split up for CI's slower type-checker).
-    var labels: [String] {
-        var out = ["Chat", "Changes"]
-        if model.terminalTabs.contains(runId) { out.append("Terminal") }
-        out += (model.browserTabs[runId] ?? []).map { model.web.existing($0.id)?.label ?? $0.url }
-        out += (model.taskTabs[runId] ?? []).map { model.agentTask(runId, $0)?.title ?? "Task" }
-        out += (model.artifactTabs[runId] ?? []).map { model.artifact(runId, $0)?.title ?? "Artifact" }
-        return out
+    var labels: [String] { keys.map(label) }
+
+    func label(_ key: String) -> String {
+        guard key.hasPrefix("web-") else { return model.tabLabel(key, of: runId).label }
+        return (model.browserTabs[runId] ?? []).first { "web-\($0.id)" == key }.map { model.web.existing($0.id)?.label ?? $0.url } ?? "Browser"
     }
 
     var body: some View {
-        let webTabs = model.browserTabs[runId] ?? []
+        let keys = keys
         HStack(spacing: pane == nil ? 4.z : 2.z) {
-            tab("chat", icon: "bubble.left", label: "Chat")
-            tab("changes", icon: "plusminus", label: "Changes")
-            if model.terminalTabs.contains(runId) {
-                tab("term", icon: "terminal", label: "Terminal", close: { model.closeTerminalTab(runId) })
-                    .transition(.opacity)
-            }
-            ForEach(webTabs) { t in
-                WebSessionTab(page: model.web.page(for: t), on: current == "web-\(t.id)",
-                              elsewhere: elsewhere("web-\(t.id)"), compact: pane != nil, iconOnly: crowded && current != "web-\(t.id)",
-                              close: { model.closeBrowser(runId, t.id) },
-                              action: { model.showTab("web-\(t.id)", of: runId, in: pane?.id) })
-                    .onDrag { NSItemProvider(object: PanePayload.tab(runId, "web-\(t.id)") as NSString) }
-                    .transition(.opacity)
-            }
-            ForEach(model.taskTabs[runId] ?? [], id: \.self) { tid in
-                let t = model.agentTask(runId, tid)
-                tab("task-\(tid)", icon: t?.icon ?? "square.stack.3d.down.right", label: t?.title ?? "Task", close: { model.closeTaskTab(runId, tid) })
-                    .transition(.opacity)
-            }
-            ForEach(model.artifactTabs[runId] ?? [], id: \.self) { aid in
-                let a = model.artifact(runId, aid)
-                tab("art-\(aid)", icon: a?.icon ?? "doc", label: a?.title ?? "Artifact", close: { model.closeArtifact(runId, aid) })
-                    .transition(.opacity)
+            ForEach(keys, id: \.self) { key in
+                item(key).transition(.opacity)
             }
             newTabMenu
             Spacer()
@@ -204,21 +183,33 @@ struct SessionTabs: View {
         .padding(.leading, pane == nil && model.sidebarHidden ? T.lightsInset : 0)
         .frame(height: pane == nil ? 42.z : 34.z)
         .overlay(alignment: .bottom) { Rectangle().fill(T.line).frame(height: 1) }
-        .animation(M.snappy, value: webTabs.map(\.id))
-        .animation(M.snappy, value: model.taskTabs[runId] ?? [])
-        .animation(M.snappy, value: model.artifactTabs[runId] ?? [])
-        .animation(M.snappy, value: model.terminalTabs.contains(runId))
+        .animation(M.snappy, value: keys)
     }
 
-    /// Shown in another pane: the tab says so with a dot, and clicking it
-    /// focuses that pane.
-    func elsewhere(_ key: String) -> Bool {
-        model.isSplit && current != key && model.panes.contains { $0.run == runId && $0.tab == key && $0.id != pane?.id }
+    @ViewBuilder func item(_ key: String) -> some View {
+        if key.hasPrefix("web-"), let t = (model.browserTabs[runId] ?? []).first(where: { "web-\($0.id)" == key }) {
+            WebSessionTab(page: model.web.page(for: t), on: current == key, compact: pane != nil, iconOnly: crowded && current != key,
+                          close: { model.closeBrowser(runId, t.id) },
+                          action: { model.showTab(key, of: runId, in: pane?.id) })
+                .onDrag { NSItemProvider(object: PanePayload.tab(runId, key) as NSString) }
+        } else if key != "chat" && key != "changes" {
+            let l = model.tabLabel(key, of: runId)
+            tab(key, icon: l.icon, label: l.label, close: { close(key) })
+        } else {
+            let l = model.tabLabel(key, of: runId)
+            tab(key, icon: l.icon, label: l.label)
+        }
+    }
+
+    func close(_ key: String) {
+        if key == "term" { model.closeTerminalTab(runId) }
+        else if key.hasPrefix("task-") { model.closeTaskTab(runId, String(key.dropFirst(5))) }
+        else if key.hasPrefix("art-") { model.closeArtifact(runId, String(key.dropFirst(4))) }
     }
 
     func tab(_ key: String, icon: String, label: String, close: (() -> Void)? = nil) -> some View {
         let on = current == key
-        return SessionTab(icon: icon, label: label, on: on, elsewhere: elsewhere(key), compact: pane != nil, iconOnly: crowded && !on, close: close) {
+        return SessionTab(icon: icon, label: label, on: on, compact: pane != nil, iconOnly: crowded && !on, close: close) {
             model.showTab(key, of: runId, in: pane?.id)
         }
         .onDrag { NSItemProvider(object: PanePayload.tab(runId, key) as NSString) }
@@ -256,13 +247,12 @@ struct SessionTabs: View {
 struct WebSessionTab: View {
     @ObservedObject var page: WebPage
     let on: Bool
-    var elsewhere = false
     var compact = false
     var iconOnly = false
     let close: () -> Void
     let action: () -> Void
     var body: some View {
-        SessionTab(icon: page.loading ? "arrow.triangle.2.circlepath" : "globe", label: page.label, on: on, elsewhere: elsewhere, compact: compact, iconOnly: iconOnly, close: close, action: action)
+        SessionTab(icon: page.loading ? "arrow.triangle.2.circlepath" : "globe", label: page.label, on: on, compact: compact, iconOnly: iconOnly, close: close, action: action)
     }
 }
 
@@ -270,7 +260,6 @@ struct SessionTab: View {
     let icon: String
     let label: String
     let on: Bool
-    var elsewhere = false
     /// A split pane's strip: shorter tabs and labels.
     var compact = false
     var iconOnly = false
@@ -282,9 +271,6 @@ struct SessionTab: View {
         let limit = compact ? 18 : 26
         HStack(spacing: compact ? 6.z : 7.z) {
             Image(systemName: icon).font(T.ui(compact ? 10.5 : 11, .medium))
-                .overlay(alignment: .topTrailing) {
-                    if elsewhere { Circle().fill(T.accent).frame(width: 5.z, height: 5.z).offset(x: 3.z, y: -2.z) }
-                }
             if !iconOnly {
                 Text(label.count > limit ? label.prefix(limit - 1) + "…" : label).font(T.ui(compact ? 12 : 12.5, on ? .medium : .regular)).lineLimit(1)
                     .transition(.opacity)

@@ -173,6 +173,8 @@ struct OpenPlaces {
 struct OpenInButton: View {
     @Environment(AppModel.self) var model
     let session: Session
+    /// Its height, `B.regular` in the chat's header, `B.small` in a pane's.
+    var size: CGFloat = B.regular
     @StateObject private var hover = Box(false)
     @ObservedObject private var remotes = Remotes.shared
 
@@ -182,18 +184,19 @@ struct OpenInButton: View {
         if !targets.isEmpty {
             let saved = OpenTarget(rawValue: UserDefaults.standard.string(forKey: "openInTarget") ?? "")
             let main = saved.flatMap { targets.contains($0) ? $0 : nil } ?? targets.first(where: \.isEditor) ?? targets[0]
+            let k = size / B.regular
             HStack(spacing: 0) {
                 Button { places.open(main, model: model) } label: {
                     Image(nsImage: main.icon).resizable().interpolation(.high)
                         .renderingMode(main.appURL == nil ? .template : .original)
                         .foregroundStyle(T.text2)
-                        .frame(width: 16.z, height: 16.z)
-                        .frame(width: 30.z, height: 28.z)
+                        .frame(width: (16 * k).z, height: (16 * k).z)
+                        .frame(width: (30 * k).z, height: size.z)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(Pressable())
                 .help("Open in \(main.label)")
-                Rectangle().fill(T.line).frame(width: 1, height: 16.z)
+                Rectangle().fill(T.line).frame(width: 1, height: (16 * k).z)
                 Menu {
                     Section("Open in") {
                         ForEach(targets) { t in
@@ -210,13 +213,13 @@ struct OpenInButton: View {
                     }
                 } label: {
                     Image(systemName: "chevron.down").font(T.ui(9, .bold)).foregroundStyle(T.text3)
-                        .frame(width: 22.z, height: 28.z)
+                        .frame(width: (22 * k).z, height: size.z)
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 22.z)
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: (22 * k).z)
                 .help("Open in…")
             }
-            .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(hover.v ? T.hover : T.raised.opacity(0.55)))
-            .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(T.line, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: B.radius(size).z, style: .continuous).fill(hover.v ? T.hover : T.raised.opacity(0.55)))
+            .overlay(RoundedRectangle(cornerRadius: B.radius(size).z, style: .continuous).stroke(T.line, lineWidth: 1))
             .hoverBox(hover)
             .fixedSize()
         }
