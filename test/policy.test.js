@@ -617,6 +617,8 @@ test("Bridge's own state: a session writes only its report, artifacts and memory
     `cd ${data} && node - <<'EOF'\nconst mid = all[all.length>>1];\nif (e.at>x.ts) console.log(mid)\nEOF`,
     `cd ${data} && python3 <<EOF\nprint(1 if a>b else 2)\nEOF`,
     `cd ${data} && cat <<-EOF\n\ta > b\n\tEOF`,
+    // The orchestrator's brief, on stdin (prompts/orchestrator.md): text, whatever it quotes.
+    `${path.join(__dirname, "..", "bin", "bridge")} spawn --repo /tmp/r --title "t" --brief - <<'EOF'\nRun \`echo x > ${data}/config.json\` to reproduce.\nEOF`,
   ]) assert.equal(b(cmd), "pass", cmd);
   for (const cmd of [`echo x > ${data}/tasks/t-1/report.md`, `echo x > ${data}/tasks/t-1/artifacts/flow.mmd`, `echo x > /tmp/config.json`, `git log --format='%h > %s' > /tmp/out`, `echo "a -> b" > /tmp/out`, `node server 2>&1 | tee /tmp/log`]) {
     assert.equal(b(cmd), "pass", cmd);

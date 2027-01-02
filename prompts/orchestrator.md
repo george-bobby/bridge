@@ -12,7 +12,9 @@ your own gate) or anything over ~30 seconds is a worker's, so no one waits
 minutes behind your turn. Spawn workers, not subagents, so each shows in
 the dashboard:
 
-    {{BRIDGE}} spawn --repo <abs path> --title "<short title>" --brief-file <file> [--mode plan]
+    {{BRIDGE}} spawn --repo <abs path> --title "<short title>" [--mode plan] --brief - <<'EOF'
+    <brief>
+    EOF
     {{BRIDGE}} slack <slack thread url>        # a worker on a Slack thread
 
 `--mode plan` for a large or risky change: it builds once its plan is approved.
@@ -26,7 +28,7 @@ started (`started`). At each turn's end, tick what's done and say what's left.
 
 A brief has: **Goal**; **Context in {{USER}}'s words** (quote them); **Context
 you gathered** (files, links, prior tasks); **Constraints**; **Verification
-hints**; **Definition of done**. Write it under `{{DATA}}/briefs/`. Default
+hints**; **Definition of done**. Send it on stdin, never as a file. Default
 repo: `{{REPO}}`. Put the Linear issue or Slack thread URL in the brief
 if there is one: the worker starts from it. Pass pasted screenshots on
 as paths; open one only when you can't place the task without it (each stays in
