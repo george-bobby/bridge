@@ -83,6 +83,45 @@ test("Cursor and Devin: read out of their SQLite stores", () => {
   assert.ok(!JSON.stringify(d.messages).includes("dead branch"), "only the session's main chain");
 });
 
+test("a resumed Cursor chat's stored mode is set to the chat's: Run Everything doesn't outlast the turn that asked for it", () => {
+  const id = "33333333-3333-4333-8333-333333333333";
+  const db = path.join(home, ".cursor", "chats", "0123456789abcdef0123456789abcdef", id, "store.db");
+  const { DatabaseSync } = require("node:sqlite");
+  const meta = () => {
+    const conn = new DatabaseSync(db);
+    const v = String(conn.prepare("select value from meta where key = '0'").get().value);
+    conn.close();
+    const m = JSON.parse(Buffer.from(v, "hex").toString("utf8"));
+    return [m.mode, m.approvalMode, m.isRunEverything, m.name];
+  };
+  assert.strictEqual(history.cursorMode(id, "run-everything"), true);
+  assert.deepStrictEqual(meta(), ["default", "unrestricted", true, "New Agent"], "the rest of the row stays");
+  assert.strictEqual(history.cursorMode(id, "run-everything"), false, "nothing to write when it already matches");
+  assert.strictEqual(history.cursorMode(id, "allowlist"), true);
+  assert.deepStrictEqual(meta(), ["default", "allowlist", false, "New Agent"]);
+  history.cursorMode(id, "plan");
+  assert.deepStrictEqual(meta().slice(0, 3), ["plan", "allowlist", false]);
+  history.cursorMode(id, "ask");
+  assert.strictEqual(meta()[0], "search", "Cursor stores Ask as search");
+  history.cursorMode(id, "auto-review");
+  assert.deepStrictEqual(meta().slice(0, 3), ["default", "allowlist", false], "--auto-review raises it where the classifier is on");
+  const conn = new DatabaseSync(db);
+  conn.prepare("update meta set value = 'not json' where key = '0'").run();
+  conn.close();
+  assert.throws(() => history.cursorMode(id, "allowlist"), "a row it can't read isn't taken as already set");
+  assert.strictEqual(history.cursorMode("no-such-chat", "allowlist"), false, "no chat, nothing to set");
+  // A store it can't look up isn't taken as missing.
+  const locked = path.join(home, ".cursor", "chats", "locked-workspace");
+  fs.mkdirSync(locked, { recursive: true });
+  fs.chmodSync(locked, 0o000);
+  try {
+    assert.throws(() => history.cursorMode("no-such-chat", "allowlist"), /EACCES/);
+  } finally {
+    fs.chmodSync(locked, 0o755);
+    fs.rmSync(locked, { recursive: true, force: true });
+  }
+});
+
 test("a chat Bridge already has is marked with its run", () => {
   const runs = [{ runId: "t-1", sessionId: "11111111-1111-4111-8111-111111111111", agentSessions: { codex: "22222222-2222-4222-8222-222222222222" } }];
   const { chats } = history.list({ runs });

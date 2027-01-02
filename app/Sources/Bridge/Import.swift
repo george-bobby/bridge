@@ -381,3 +381,17 @@ struct NoteStep: View {
         .help(text)
     }
 }
+
+/// The agent changed its own permission mode mid-turn (stream.js): kept in
+/// sight, and a warning when it left plan mode without an approved plan.
+struct ModeStep: View {
+    let step: JSON
+    var body: some View {
+        let warn = step["warn"].bool
+        HStack(alignment: .firstTextBaseline, spacing: 6.z) {
+            Image(systemName: warn ? "exclamationmark.triangle" : "arrow.triangle.swap").font(T.ui(11))
+            Text(step["text"].string).font(T.ui(12)).fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(warn ? T.orange : T.text3)
+    }
+}

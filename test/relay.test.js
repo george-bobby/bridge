@@ -26,7 +26,7 @@ test("relay covers every worker in a project with relay on, never its orchestrat
   assert.equal(relay.covers({ kind: "task" }, null), false);
   assert.equal(relay.working("claude"), "acceptEdits", "Claude builds in accept-edits: every other prompt comes to Bridge");
   assert.equal(relay.working(), "acceptEdits");
-  for (const agent of ["codex", "cursor", "devin"]) assert.equal(relay.working(agent), "bypassPermissions", `${agent} never asks Bridge: full access`);
+  assert.deepEqual(["codex", "cursor", "devin"].map((agent) => relay.working(agent)), ["full-access", "run-everything", "bypass"], "the others never ask Bridge: each one's full access");
 });
 
 test("relay off asks exactly as before, whatever the call", () => {

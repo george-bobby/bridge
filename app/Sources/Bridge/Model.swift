@@ -130,6 +130,8 @@ final class AppModel {
     var bridgeRoot = ""
     /// The server is the demo (`npm run demo`): snapshot pages that act (an update, a restart) act only on it.
     var demoServer = false
+    /// Each agent's own permission modes (server/modes.js), keyed by agent; Access.swift.
+    var modes: [String: [AccessMode]] = [:]
     var projects: [Project] = [] {
         didSet { if !projects.isEmpty, project(panelProject) == nil { panelProject = AppModel.rootId } }
     }

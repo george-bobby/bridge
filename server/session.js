@@ -20,6 +20,7 @@ const memory = require("./memory");
 const roster = require("./roster");
 const commonRules = require("./rules");
 const relay = require("./relay");
+const modes = require("./modes");
 const { isRunning } = require("./live");
 
 const ROOT = path.join(__dirname, "..");
@@ -50,33 +51,47 @@ const covered = (runId, projectId) => !!store.safeId(runId) && relay.covers(task
 /**
  * The mode a chat builds in once a plan is approved, and a new worker starts
  * in: its agent's working mode where relay covers it (relay.working: Claude's
- * accept-edits, the others' full access), else your default (Claude Code's
- * own "default" when that is plan).
+ * accept-edits, the others' full access), else your default for that agent
+ * (when that is plan, its reads rung, or its edits one where that can't edit:
+ * Cursor's and Devin's Ask).
  */
 function workingMode(runId, projectId, agent = "claude", config = store.readConfig()) {
   if (covered(runId, projectId)) return relay.working(agent);
-  const mode = store.jobOpts(config, null).permissionMode;
-  return mode === "plan" ? "manual" : mode;
+  const mode = store.defaultMode(config, agent);
+  if (mode !== "plan") return mode;
+  const reads = modes.native(agent, "reads");
+  return reads === "ask" ? modes.native(agent, "edits") : reads;
 }
 
 /**
  * A new worker's mode from its options: the one they ask for, unless that is
- * only your default (the app's New task page always sends it), which relay
+ * only your default (or none: the app's New task page sends only one you picked, or Plan), which relay
  * replaces with its agent's working mode. Plan is always kept: relay approves
  * the plan.
  */
 function startMode(run, config) {
-  const opts = store.jobOpts(config, run);
+  const agent = store.jobOpts(config, run).agent || "claude";
   const asked = (run.opts || {}).permissionMode;
-  if (asked === "plan" || (asked && asked !== store.jobOpts(config, null).permissionMode)) return asked;
-  return covered(run.runId, projectOf(run)) ? relay.working(opts.agent) : asked;
+  const own = asked && modes.native(agent, asked);
+  if (own === "plan" || (own && own !== store.defaultMode(config, agent))) return own;
+  return covered(run.runId, projectOf(run)) ? relay.working(agent) : own;
 }
 
-/** A relay worker handed to another agent moves to that agent's working mode when it was on the old one's; else null. */
+/**
+ * The mode a chat named its own takes on `to` when it moves off `from`: the
+ * same rung (server/modes.js), or a relay worker's working mode when it was on
+ * the old one's; null when nothing changes.
+ */
 function agentMode(run, from, to) {
-  const mode = (run.opts || {}).permissionMode;
-  return mode && mode === relay.working(from) && mode !== relay.working(to) && covered(run.runId, projectOf(run)) ? relay.working(to) : null;
+  const asked = (run.opts || {}).permissionMode;
+  const was = asked && modes.native(from, asked);
+  if (!was) return null;
+  const next = was === relay.working(from) && covered(run.runId, projectOf(run)) ? relay.working(to) : modes.native(to, was);
+  return next && next !== asked ? next : null;
 }
+
+/** An agent event line's words for the mode agentMode moved it to, read before it's applied: "; mode Run Everything → Bypass permissions". */
+const modeMove = (run, from, to, next) => (next ? `; mode ${modes.nameOf(from, modes.native(from, (run.opts || {}).permissionMode))} → ${modes.nameOf(to, next)}` : "");
 
 /** A git command's trimmed output in a folder, or "". */
 function gitOut(dir, args) {
@@ -116,6 +131,8 @@ function resolveWorkdir(run) {
  *               mode (workingMode) to build the thing it just described; one
  *               approved into full access needs that on offer from the start
  *   manual      asks you before every tool call it isn't already allowed
+ *   dontAsk     only pre-approved tools run; anything that would ask is
+ *               denied, so nothing reaches you
  *   acceptEdits edits files freely; Bash still asks
  *   auto        Claude Code's auto mode: its classifier runs routine calls
  *               unasked and denies risky ones back to the model; what it
@@ -128,7 +145,7 @@ function resolveWorkdir(run) {
  */
 function permissionArgs(mode, after = "") {
   if (mode === "plan" && after === "bypassPermissions") return ["--permission-mode", mode, "--allow-dangerously-skip-permissions"];
-  if (["plan", "manual", "acceptEdits", "auto"].includes(mode)) return ["--permission-mode", mode];
+  if (["plan", "manual", "dontAsk", "acceptEdits", "auto"].includes(mode)) return ["--permission-mode", mode];
   return ["--dangerously-skip-permissions"];
 }
 
@@ -147,14 +164,17 @@ const tuneOf = (agent, opts) => (agent === "claude" ? claudeTune(opts) : agents.
  *  only plan mode and Bypass are said (the Common rules' drafts step aside on
  *  Bypass). Cursor asks nobody headless, so its narrower modes say nothing. */
 function permissionRule(mode, on = false, agent = "claude") {
-  if (mode === "bypassPermissions") return `You are on BYPASS PERMISSIONS: nothing waits for ${env.slackUserName}'s OK, outward writes included; your own judgment decides.`;
-  if (mode === "plan") {
+  const rung = modes.rungOf(mode);
+  if (rung === "full") return `You are on BYPASS PERMISSIONS: nothing waits for ${env.slackUserName}'s OK, outward writes included; your own judgment decides.`;
+  if (rung === "plan") {
     return `You are in PLAN MODE: read and investigate, but change nothing (no edits, nothing with effects) until a plan is approved. Present a concrete plan (ExitPlanMode where you have it, else your final message). ${on ? "Relay is on, so Bridge approves it" : `${env.slackUserName} approves or rejects it at the dashboard`}: once approved you build it straight away, so write the plan as something you are about to do.`;
   }
   if (on || agent === "cursor") return "";
-  if (mode === "manual") return `You are in MANUAL MODE: whatever your mode doesn't already allow is put to ${env.slackUserName} at the dashboard before it runs. Expect to wait between steps; a denial's message usually says what to do instead.`;
-  if (mode === "acceptEdits") return `You are in EDIT MODE: file edits are pre-approved; whatever else your mode doesn't already allow is put to ${env.slackUserName} at the dashboard before it runs.`;
-  if (mode === "auto") return `You are in AUTO MODE: your agent's safety check runs routine calls unasked; what it holds is refused (its reason says what to do instead) or put to ${env.slackUserName} at the dashboard.`;
+  if (mode === "dontAsk") return "You are in DON'T ASK MODE: only what your mode pre-approves runs; anything else is refused, not asked about.";
+  if (mode === "ask") return "You are in a READ-ONLY MODE: what your mode doesn't already allow is refused, not asked about; answer and investigate without changing anything.";
+  if (rung === "reads") return `You are in MANUAL MODE: whatever your mode doesn't already allow is put to ${env.slackUserName} at the dashboard before it runs. Expect to wait between steps; a denial's message usually says what to do instead.`;
+  if (rung === "edits") return `You are in EDIT MODE: file edits are pre-approved; whatever else your mode doesn't already allow is put to ${env.slackUserName} at the dashboard before it runs.`;
+  if (rung === "auto") return `You are in AUTO MODE: your agent's safety check runs routine calls unasked; what it holds is refused (its reason says what to do instead) or put to ${env.slackUserName} at the dashboard.`;
   return "";
 }
 
@@ -179,7 +199,7 @@ function modeLine(run, opts) {
   run.modeSaid = now;
   const session = agent === "claude" ? run.sessionId : (run.agentSessions || {})[agent];
   const heard = said === now && !!session;
-  const rule = opts.permissionMode === "bypassPermissions" && heard ? "" : permissionRule(opts.permissionMode, on, agent);
+  const rule = modes.full(opts.permissionMode) && heard ? "" : permissionRule(opts.permissionMode, on, agent);
   return [rule, asks && !heard ? cursorAsks() : ""].filter(Boolean).join(" ");
 }
 
@@ -521,10 +541,12 @@ module.exports = {
   BRIDGE,
   WORKTREES,
   policyVerdict,
+  permissionRule,
   covered,
   workingMode,
   startMode,
   agentMode,
+  modeMove,
   resolveWorkdir,
   permissionArgs,
   tuneOf,

@@ -96,5 +96,5 @@ test("bridge agent says what happens to a running turn only when one runs", asyn
   await waitFor(idle(t.taskId), 15000, "idle");
   assert.equal(cliAs({ BRIDGE_ROLE: "orchestrator" }, "agent", t.taskId, "devin").code, 0);
   const events = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.phase === "agent" && m.text.startsWith("Agent changed")).map((m) => m.text);
-  assert.deepEqual(events, ["Agent changed from Claude to Codex; the current turn will finish and the next turn will use Codex", "Agent changed from Codex to Devin; the next turn will use Devin"]);
+  assert.deepEqual(events, ["Agent changed from Claude to Codex; the current turn will finish and the next turn will use Codex; mode Bypass permissions → Full Access", "Agent changed from Codex to Devin; the next turn will use Devin; mode Full Access → Bypass Permissions"]);
 });

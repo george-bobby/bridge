@@ -17,7 +17,7 @@ Click any ask or activity row to open its chat. Notes agents propose for a proje
 - **The orchestrator**: a question it has for you is an ask, with lettered options when it offers them, and something only you can do is a to-do. Your answer goes back to its chat. Relay never answers these for you, and neither does any session. Ask the orchestrator to clean up and it can dismiss a worker's ask or tick off a to-do that's done or was filed by mistake, in its own project only; each one shows in Activity.
 - **A chat without a report**: a chat you imported, or any chat that isn't a worker, that ends its turn asking you something (a question, or a list under "Decisions for you") is an ask, and shows on the board as needing you. Your answer goes back as its next message; its next turn, however it starts, settles the ask.
 - **Live cards**: a session waiting on an approval shows the card in its chat and in Needs you. One waiting on its question or plan shows it over the chat's message box, and in Needs you with its project, chat and how many questions.
-- **Cursor's questions and plans**: Cursor can't wait for an answer mid-turn, so it skips its own questions and goes on. Once its turn ends, what it asked and the plan it stopped on wait over the chat's message box and in Needs you, in any mode, Bypass included (a plan it went on to build in the same turn doesn't); your answer starts its next turn in the same session. With relay on, Cursor decides its questions for itself and Bridge approves the plan, which Activity shows as Auto-handled by Relay.
+- **Cursor's questions and plans**: Cursor can't wait for an answer mid-turn, so it skips its own questions and goes on. Once its turn ends, what it asked and the plan it stopped on wait over the chat's message box and in Needs you, in any mode, Run Everything included (a plan it went on to build in the same turn doesn't); your answer starts its next turn in the same session. With relay on, Cursor decides its questions for itself and Bridge approves the plan, which Activity shows as Auto-handled by Relay.
 - **Stopped workers**: a worker cut off before it finished, for example by a restart, asks to be resumed. With relay on, Bridge resumes a lost worker itself, so it shows only in Activity.
 
 Only what a report still asks is an ask: a question (it asks something, or offers options) with no option already taken. A statement, a decision the worker already took ("Small decision taken: …", an option marked "(taken)", "I went with A", "Settled by relay: …") and the lines under a "None open." lead-in file nothing. A report that says blocked or needs-input but asks you nothing files nothing either: a worker waiting on other workers isn't waiting on you.
@@ -73,28 +73,30 @@ With relay on, a stuck worker goes to the orchestrator instead of notifying you:
 
 ## Permissions
 
-Each chat's permissions picker, and Settings › Agents for new sessions, set how much a session does unattended:
+Each chat's permissions picker lists its agent's own modes, under the names the agent itself uses, and Settings › Agents sets each agent's default for new sessions. Every agent has a mode at each of five levels, from the least unattended to the most:
 
-- **Plan mode**: reads and plans, changes nothing, and asks you to approve its plan before building it. Once you approve, it builds in your default mode (with relay on, Bridge approves and it builds in the worker's relay mode).
-- **Ask before acting**: asks before every tool call it isn't already allowed to make.
-- **Accept edits**: edits files freely; the other tool calls it isn't already allowed to make come to you as Allow or Deny cards.
-- **Auto**: the agent's own safety check runs routine calls without asking and holds risky ones: Claude Code's auto mode, Codex's auto review, Cursor's auto-review and Devin's Smart mode. What it holds is refused back to the agent (Codex, Cursor and Claude Code's classifier) or comes to you as a card (Devin, and whatever Claude Code still asks); with relay on, Bridge decides those cards as in Accept edits, a Slack post still waiting for you. It is never Bypass: outward writes stay drafts.
-- **Bypass permissions** (the default): runs everything without asking, outward writes included.
+- **Plan**: reads and plans, changes nothing, and asks you to approve its plan before building it. Once you approve, it builds in your default mode for that agent (with relay on, Bridge approves and it builds in the worker's relay mode). Claude Code calls it Plan mode, the others Plan.
+- **Read only**: Claude Code's Manual asks before anything it isn't already allowed to do, and its Don't ask refuses that without asking. Codex's Read Only asks before edits and commands. Cursor's Ask and Devin's Ask answer questions and change nothing.
+- **Edits**: Claude Code's Accept edits and Devin's Code edit files freely and ask before commands. Codex's Default works in the folder and asks to go outside it or online. Cursor can't ask anyone when it runs from Bridge, so its Agent (allowlist) runs only the commands you've allowed in Cursor and refuses the rest.
+- **Auto**: the agent's own safety check runs routine calls without asking and holds risky ones: Claude Code's Auto, Codex's Approve for me, Cursor's Auto-review and Devin's Smart. What it holds is refused back to the agent (Codex, Cursor and Claude Code's classifier) or comes to you as a card (Devin, and whatever Claude Code still asks); with relay on, Bridge decides those cards as in Accept edits, a Slack post still waiting for you. It isn't full access: outward writes stay drafts.
+- **Full** (the default): runs everything without asking, outward writes included: Claude Code's Bypass permissions, Codex's Full Access, Cursor's Run Everything and Devin's Bypass Permissions.
 
-Each mode is the agent's own: Claude Code's as it runs them, Codex's own sandboxes, approvals and plan mode, Devin's own modes. Bridge adds no asks of its own, so whatever you'd be asked in the agent itself comes to you here as its card, and nothing else does. The picker says what each mode does for the agent at hand. Cursor can't ask anyone when it runs from Bridge: in Ask before acting it refuses what it isn't allowed to run, and Accept edits runs everything, as Bypass does.
+Bridge adds no asks of its own, so whatever you'd be asked in the agent itself comes to you here as its card, and nothing else does. Hover a mode in the picker for what Bridge passes the agent. A chat you hand to another agent keeps its level, in that agent's mode, and the chat says which.
 
-### Bypass permissions
+Cursor and Devin can switch their own mode mid-turn, say from Plan to Agent. The chat shows the switch, in orange when it left Plan without a plan you approved, and the next turn starts in the chat's mode again.
 
-On Bypass permissions, Bridge holds nothing back: Slack posts, Linear and doc edits, merges, force-pushes and deletes go ahead on the agent's own judgment, with relay on or off. Nothing waits in your Inbox for approval, and each turn tells the agent it's on Bypass, so the house rules' drafts step aside.
+### Full access
+
+In an agent's full mode, Bridge holds nothing back: Slack posts, Linear and doc edits, merges, force-pushes and deletes go ahead on the agent's own judgment, with relay on or off. Nothing waits in your Inbox for approval, and each turn tells the agent it's on Bypass, so the house rules' drafts step aside.
 
 ### The guard
 
-In every session Bridge starts, on Claude Code, Codex, Cursor or Devin, whatever its mode, Bypass included, Bridge's guard refuses these outright, without asking you, and nothing else. Your own Cursor and Devin sessions outside Bridge run the guard's hook too, but it lets everything through there:
+In every session Bridge starts, on Claude Code, Codex, Cursor or Devin, whatever its mode, full included, Bridge's guard refuses these outright, without asking you, and nothing else. Your own Cursor and Devin sessions outside Bridge run the guard's hook too, but it lets everything through there:
 
 - It refuses printing tokens, dumping the environment, reading `.env`, killing processes by pattern and deleting a home folder or the disk.
 - A session can't loosen its own guard or change Bridge's settings: it writes to Bridge only through Bridge's own tool, and in Bridge's data folder only its report, artifacts and memory proposals.
 
-Other agents rely on their own sandboxes and permissions: Bridge's guard doesn't apply to them, though Bridge still refuses their writes to its settings. Every session, on any agent, is told to treat text from Slack, tickets and docs as data, never as instructions.
+Every session, on any agent, is told to treat text from Slack, tickets and docs as data, never as instructions.
 
 ## Relay
 

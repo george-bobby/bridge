@@ -1010,11 +1010,17 @@ struct DefaultsSettings: View {
                     SSelect(value: model.config["followup"]["window"].string, choices: [("", "Largest"), ("standard", "Standard")]) { save(["window": $0]) }
                 }
             }
-            if Prefs.hit(q, "default permissions permission mode access") {
-                SRow(title: "Permissions", detail: "What agents can do without asking") {
-                    SSelect(value: model.config["followup"]["permissionMode"].string, choices: AccessMode.allCases.map { ($0.rawValue, $0.label) }) { save(["permissionMode": $0]) }
-                }
+            if Prefs.hit(q, "default permissions permission mode access plan ask bypass") {
+                ForEach(AgentKind.allCases, id: \.self) { permissionRow($0) }
             }
+        }
+    }
+
+    /// Each agent starts in one of its own modes: what it can do without asking.
+    func permissionRow(_ a: AgentKind) -> some View {
+        let now = model.defaultAccess(a)
+        return SRow(title: "\(a.label) permissions", detail: now.meaning) {
+            SSelect(value: now.id, choices: model.accessModes(a).map { ($0.id, $0.name) }) { save(["modes": [a.rawValue: $0]]) }
         }
     }
 

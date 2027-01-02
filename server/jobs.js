@@ -70,6 +70,7 @@ const memory = require("./memory");
 const roster = require("./roster");
 const checkpoint = require("./checkpoint");
 const relay = require("./relay");
+const modes = require("./modes");
 const asks = require("./asks");
 const suggest = require("./suggest");
 const { readJson, writeJson } = require("./text");
@@ -77,7 +78,7 @@ const versions = require("./versions");
 const adaptive = require("./adaptive");
 const failover = require("./failover");
 const { events, pending, running, isRunning, reserved, retrying, awaitAgent, reserve, runningIds, activeTurns, sessionPids, activity, turns, awaitingIds, announceStart, waitingIds, pendingPermissions, liveAsks, pendingCount, briefingImport } = require("./live");
-const { BRIDGE, WORKTREES, workingMode, startMode, agentMode, resolveWorkdir, permissionArgs, tuneOf, modeLine, roleOf, mcpPolicy, codexMcpOff, sessionSettings, guardCommand, fill, projectOf, systemPrompt, relayLine, relayOf, orchestratorRoster, rosterRows, lead, MCP_OFF, mcpLabel, routingLine, asksLine, FROM_ORCHESTRATOR, fromOrchestrator, mcpWaitMs, sessionEnv, terminalCommand } = require("./session");
+const { BRIDGE, WORKTREES, workingMode, startMode, agentMode, modeMove, resolveWorkdir, permissionArgs, tuneOf, modeLine, roleOf, mcpPolicy, codexMcpOff, sessionSettings, guardCommand, fill, projectOf, systemPrompt, relayLine, relayOf, orchestratorRoster, rosterRows, lead, MCP_OFF, mcpLabel, routingLine, asksLine, FROM_ORCHESTRATOR, fromOrchestrator, mcpWaitMs, sessionEnv, terminalCommand } = require("./session");
 const { wire, writeLine, addLiveStep, flushLive } = require("./stream");
 
 /* ------------------------------------------------------------------ launch */
@@ -108,6 +109,8 @@ function launch(run, { prompt: text, kind, config, label, sender, by = "" }) {
     adaptiveChoice = null;
     opts = { ...opts, agent: moved.agent, agentModel: "", ...(moved.agent === "claude" ? { model: store.jobOpts(config, null).model } : {}) };
   } else if (moved) opts = store.jobOpts(config, run);
+  // An adaptive pick or failover may have changed the agent: its own mode on the chat's rung, else your default for it.
+  opts = { ...opts, permissionMode: store.modeAfter(config, run, opts) };
   const turnPrompt = kind === "followup" ? lead(ask, modeLine(run, opts)) : ask;
   const workdir = resolveWorkdir(run);
   const model = opts.model || "opus";
@@ -338,6 +341,17 @@ function heard(runId, child) {
  * get them at the top of their first prompt instead, followed by a handoff
  * briefing when another agent worked on the session before.
  */
+/** Cursor resumes in the chat's stored mode: why a turn can't start when Bridge can't set it there, else "" (--force covers Run Everything). */
+function cursorUnset(sessionId, mode) {
+  if (!sessionId) return "";
+  try {
+    require("./history").cursorMode(sessionId, mode);
+    return "";
+  } catch (e) {
+    return mode === "run-everything" ? "" : `Bridge couldn't set this Cursor chat's stored mode to ${modes.nameOf("cursor", mode)}, so the turn didn't start: ${e.message}`;
+  }
+}
+
 function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, role, sysFile, gate, config, fork = null }) {
   const sessions = run.agentSessions || {};
   const sessionId = sessions[agent] || "";
@@ -358,9 +372,9 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
   } catch {}
   // Codex takes the guard and a role's MCP pick per process; Cursor and Devin read the guard from their files (home.js guardHooks), Cursor headless loads every MCP server it's given, and Devin's ACP only adds.
   const mcpOff = agent === "codex" ? codexMcpOff(mcpPolicy(role, config, projectOf(run)), workdir) : [];
-  if (agent === "cursor" && sessionId && opts.permissionMode !== "plan") require("./history").cursorLeavePlan(sessionId);
+  const refused = agent === "cursor" ? cursorUnset(sessionId, opts.permissionMode) : "";
   const turn = { workdir, sessionId, permissionMode: opts.permissionMode, model: tuned.model, effort: agent === "codex" ? tuned.effort : "", tier: tuned.tier, window: agent === "codex" ? tuned.window : 0, memoryDir, taskDir: dir, compact: kind === "compact", guard: agent === "codex" ? guardCommand("codex") : "", mcpOff, fork: fork && kind !== "compact" ? { from: fork.from, at: fork.at } : null };
-  const cmd = agents.command(agent, turn);
+  const cmd = refused ? { bin: process.execPath, args: ["-e", "process.stderr.write(process.argv[1]); process.exitCode = 1", refused], env: {} } : agents.command(agent, turn);
   const child = spawn(cmd.bin, cmd.args, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: { ...sessionEnv(run, role, workdir), ...cmd.env } });
 
   // The translated stream wire() reads, and a `close` that waits for it: the
@@ -1253,11 +1267,14 @@ function answerLater(runId, askId, decision, config = store.readConfig()) {
   }
   const opts = store.jobOpts(config, run);
   const r = asks.reply(g, decision, { planning: opts.permissionMode === "plan" });
+  const mode = r.approve && opts.permissionMode === "plan" ? workingMode(runId, projectOf(run), opts.agent || "claude", config) : "";
+  // Checked before anything is settled: an answer whose turn can't start leaves the ask waiting.
+  const unset = (opts.agent || "claude") === "cursor" ? cursorUnset((run.agentSessions || {}).cursor, mode || opts.permissionMode) : "";
+  if (unset) throw new Error(unset);
   const before = { mode: run.opts && run.opts.permissionMode, asks: g.steps.map(({ step }) => ({ ...step.ask })) };
   const at = Math.floor(Date.now() / 1000);
   for (const [step, state, answer] of r.steps) Object.assign(step.ask, { state, answer, decidedAt: at });
   delete run.pendingAsk;
-  const mode = r.approve && opts.permissionMode === "plan" ? workingMode(runId, projectOf(run), opts.agent || "claude", config) : "";
   if (mode) run.opts = { ...run.opts, permissionMode: mode };
   store.saveRun(run);
   try {
@@ -1379,6 +1396,7 @@ module.exports = {
   startMode,
   workingMode,
   agentMode,
+  modeMove,
   pendingCount,
   pauseSuggestions,
   scheduleBusy,

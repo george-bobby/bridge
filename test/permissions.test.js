@@ -269,16 +269,16 @@ test("relay on: workers start in accept-edits unless asked otherwise; a plan is 
   const live = (await api("GET", `/api/runs/${id}`)).run.messages.find((m) => m.role === "assistant").steps.find((s) => s.ask && s.ask.tool === "ExitPlanMode").ask;
   assert.deepEqual([live.state, live.by], ["allowed", "relay"]);
   assert.equal(cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "x", "--brief", "x", "--mode", "yolo").code, 1, "an unknown mode is refused");
-  // A mode `bridge spawn` names is kept even when it is your default; plan is kept when it is only your default.
-  const full = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "relay full", "--brief", "stub:report=ready-for-review", "--mode", "bypassPermissions", "--no-start");
+  // A mode `bridge spawn` names (a rung, as the worker's agent's own mode) is kept even when it is your default; plan is kept when it is only your default.
+  const full = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "relay full", "--brief", "stub:report=ready-for-review", "--mode", "full", "--no-start");
   assert.equal(full.code, 0, full.err);
   assert.equal(await modeOf(full.out.split(/\s/)[0]), "bypassPermissions");
-  assert.equal((await api("POST", "/api/config", { followup: { permissionMode: "plan" } })).ok, true);
+  assert.equal((await api("POST", "/api/config", { followup: { modes: { claude: "plan" } } })).ok, true);
   try {
     const planDefault = await spawnTask("relay plan default", "x", { opts: { permissionMode: "plan" }, start: false });
     assert.equal(await modeOf(planDefault.taskId), "plan");
   } finally {
-    await api("POST", "/api/config", { followup: { permissionMode: "bypassPermissions" } });
+    await api("POST", "/api/config", { followup: { modes: { claude: "bypassPermissions" } } });
   }
   assert.equal((await api("POST", `/api/runs/${id}/followup`, { text: "one more thing" })).ok, true);
   await waitFor(() => argvOf(id).length === 2, 10000, "next turn");
@@ -291,7 +291,7 @@ test("relay on: workers start in accept-edits unless asked otherwise; a plan is 
   assert.deepEqual(argvOf(q.taskId).map(modeFlag), ["plan", "acceptEdits"]);
   assert.match(stubLines(q.taskId).filter((l) => l.prompt != null).pop().prompt, /^\[harness\] Relay is on, so Bridge approved your plan\. Build it now/);
   assert.doesNotMatch(stubLines(q.taskId).filter((l) => l.prompt != null).pop().prompt, /later asks/, "plan mode asks for the next plan as it should");
-  assert.ok(relayLines().some((e) => e.taskId === q.taskId && e.text === "approved the plan; building in acceptEdits"));
+  assert.ok(relayLines().some((e) => e.taskId === q.taskId && e.text === "approved the plan; building in Accept edits"));
 });
 
 test("relay off: a plan you approve builds in your default mode, this turn and the next; one you send back keeps planning", async () => {
@@ -314,7 +314,7 @@ test("relay off: a plan you approve builds in your default mode, this turn and t
   assert.equal(await modeOf(back.taskId), "plan", "nothing approved, nothing switched");
 
   // Your default on Auto: an approved plan builds in Auto.
-  await api("POST", "/api/config", { followup: { permissionMode: "auto" } });
+  await api("POST", "/api/config", { followup: { modes: { claude: "auto" } } });
   try {
     const a = await spawnTask("my auto plan", "stub:ask=plan\nstub:report=ready-for-review", { opts: { permissionMode: "plan" } });
     const ask3 = await waitFor(async () => (await api("GET", `/api/runs/${a.taskId}`)).run.pendingAsk, 10000, "the plan waits for you");
@@ -324,7 +324,7 @@ test("relay off: a plan you approve builds in your default mode, this turn and t
     assert.match(JSON.stringify((await api("GET", `/api/runs/${a.taskId}`)).run.messages), /answer: allow mode: auto"/);
     assert.equal(await modeOf(a.taskId), "auto");
   } finally {
-    await api("POST", "/api/config", { followup: { permissionMode: "bypassPermissions" } });
+    await api("POST", "/api/config", { followup: { modes: { claude: "bypassPermissions" } } });
   }
 });
 
@@ -396,13 +396,13 @@ test("Cursor's questions and plan, skipped headless, wait for you after its turn
   await waitFor(idle(t.taskId), 10000, "turn over");
   assert.match(stubLines(t.taskId).filter((l) => l.prompt != null).pop().prompt, /Change the plan before I approve it:\n\nKeep the backfill out of it/);
   assert.equal(await modeOf(t.taskId), "plan", "sent back, still planning");
-  // Cursor keeps the mode a chat started in and resumes in it: the build turn puts it back to agent first.
+  // Cursor keeps the mode a chat started in and resumes in it: the build turn sets the chat's first.
   const store = cursorStore(`cu-${stubLines(t.taskId).find((l) => l.argv).pid}`, "plan");
-  assert.equal((await api("POST", `/api/runs/${t.taskId}/answer`, { askId: p3.id, behavior: "allow" })).mode, "bypassPermissions");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/answer`, { askId: p3.id, behavior: "allow" })).mode, "run-everything");
   await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "built");
   const last = argvOf(t.taskId).pop();
   assert.ok(last.includes("--force") && !last.includes("--mode"), "built in full access");
-  assert.deepEqual(store(), { agentId: "x", name: "New Agent", mode: "agent" }, "its stored mode, and nothing else, changed");
+  assert.deepEqual(store(), { agentId: "x", name: "New Agent", mode: "default", approvalMode: "unrestricted", isRunEverything: true }, "its stored mode and approval level, and nothing else, changed");
   assert.match(stubLines(t.taskId).filter((l) => l.prompt != null).pop().prompt, /I approved your plan "Download each file once per export \(v3\)"\. Build it now\./);
   assert.equal((await runOf()).pendingAsk, undefined);
   assert.equal((await summary()).ask, null);
@@ -440,6 +440,49 @@ test("Cursor's questions: none recommended, a multi-select; a message you send i
   assert.ok(!stubLines(r.taskId).find((l) => l.prompt != null).prompt.includes(CURSOR_ASKS), "relay's Cursor decides for itself: not told to wait");
 });
 
+test("a Cursor chat moved off Run Everything stops running everything: its stored flag goes off before the next turn", async () => {
+  const t = await spawnTask("cursor narrows", "stub:report=ready-for-review", { opts: { agent: "cursor", permissionMode: "run-everything" } });
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "first turn");
+  await waitFor(idle(t.taskId), 10000, "turn over");
+  // Cursor keeps Run Everything in the chat once a --force turn ran, and a resume without flags inherits it.
+  const store = cursorStore(`cu-${stubLines(t.taskId).find((l) => l.argv).pid}`, "default");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/opts`, { opts: { permissionMode: "allowlist" } })).ok, true);
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "Carry on." })).ok, true);
+  await waitFor(async () => argvOf(t.taskId).length === 2, 10000, "the next turn");
+  await waitFor(idle(t.taskId), 10000, "turn over");
+  const last = argvOf(t.taskId).pop();
+  assert.ok(last.includes("--resume") && !last.includes("--force"), "no --force");
+  assert.deepEqual(store(), { agentId: "x", name: "New Agent", mode: "default", approvalMode: "allowlist", isRunEverything: false }, "the chat's own flag is off too");
+  // A row Bridge can't set: the turn fails unstarted rather than run on what the row says.
+  const file = path.join(HISTORY, ".cursor", "chats", "0123456789abcdef0123456789abcdef", `cu-${stubLines(t.taskId).find((l) => l.argv).pid}`, "store.db");
+  const db = new DatabaseSync(file);
+  db.prepare("update meta set value = 'not json' where key = '0'").run();
+  db.close();
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "And again." })).ok, true);
+  const failed = await waitFor(async () => {
+    const r = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "assistant").pop();
+    return r && r.state === "error" && r;
+  }, 10000, "the refused turn");
+  assert.match(JSON.stringify(failed), /Bridge couldn't set this Cursor chat's stored mode to Agent \(allowlist\), so the turn didn't start/);
+  assert.equal(argvOf(t.taskId).length, 2, "Cursor never ran");
+});
+
+test("approving a Cursor plan whose turn can't start leaves the plan waiting", async () => {
+  const t = await spawnTask("cursor plan unset", "stub:cursorask=plan", { opts: { agent: "cursor", permissionMode: "allowlist" } });
+  const runOf = async () => (await api("GET", `/api/runs/${t.taskId}`)).run;
+  const p = await waitFor(async () => (await runOf()).pendingAsk, 15000, "the plan waits");
+  await waitFor(idle(t.taskId), 10000, "turn over");
+  cursorStore(`cu-${stubLines(t.taskId).find((l) => l.argv).pid}`, "default");
+  const db = new DatabaseSync(path.join(HISTORY, ".cursor", "chats", "0123456789abcdef0123456789abcdef", `cu-${stubLines(t.taskId).find((l) => l.argv).pid}`, "store.db"));
+  db.prepare("update meta set value = 'not json' where key = '0'").run();
+  db.close();
+  const res = await api("POST", `/api/runs/${t.taskId}/answer`, { askId: p.id, behavior: "allow" });
+  assert.equal(res.ok, false);
+  assert.match(res.error, /couldn't set this Cursor chat's stored mode to Agent \(allowlist\)/);
+  assert.equal((await runOf()).pendingAsk.id, p.id, "still waiting on you");
+  assert.equal(argvOf(t.taskId).length, 1, "no turn started");
+});
+
 test("a Cursor turn that ends on its plan waits on it in any mode, Bypass too; one that builds after it doesn't; relay approves it, tagged, and the next turn builds", async (t0) => {
   const runOf = async (id) => (await api("GET", `/api/runs/${id}`)).run;
   const replies = async (id) => (await runOf(id)).messages.filter((m) => m.role === "assistant");
@@ -448,7 +491,7 @@ test("a Cursor turn that ends on its plan waits on it in any mode, Bypass too; o
   const prompts = (id) => stubLines(id).filter((l) => l.prompt != null).map((l) => l.prompt);
 
   // Bypass, relay off (woken by a message, as a PR review does): the turn ends on the plan, so it waits on you.
-  const t = await spawnTask("cursor bypass plan", "stub:report=ready-for-review", { opts: { agent: "cursor", permissionMode: "bypassPermissions" } });
+  const t = await spawnTask("cursor bypass plan", "stub:report=ready-for-review", { opts: { agent: "cursor", permissionMode: "run-everything" } });
   await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "first turn");
   assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "Address the review.\nstub:cursorask=plan" })).ok, true);
   const p = await waitFor(async () => (await runOf(t.taskId)).pendingAsk, 15000, "the plan waits on you");
@@ -465,14 +508,14 @@ test("a Cursor turn that ends on its plan waits on it in any mode, Bypass too; o
   assert.deepEqual([ok.ok, ok.mode], [true, undefined]);
   await waitFor(async () => (await replies(t.taskId)).length === 3 && (await replies(t.taskId)).pop().state === "done", 15000, "built");
   assert.match(prompts(t.taskId).pop(), /I approved your plan "Download each file once per export \(v1\)"\. Build it now\./);
-  assert.equal(await modeOf(t.taskId), "bypassPermissions");
+  assert.equal(await modeOf(t.taskId), "run-everything");
   assert.equal(planOf((await replies(t.taskId))[1]).ask.state, "allowed");
 
-  // Accept edits: ending on the plan waits too; building after it in the same turn leaves it a plain row.
-  const a = await spawnTask("cursor edits plan", "stub:cursorask=plan", { opts: { agent: "cursor", permissionMode: "acceptEdits" } });
-  const pa = await waitFor(async () => (await runOf(a.taskId)).pendingAsk, 15000, "accept-edits: it waits");
+  // Allowlist: ending on the plan waits too; building after it in the same turn leaves it a plain row.
+  const a = await spawnTask("cursor edits plan", "stub:cursorask=plan", { opts: { agent: "cursor", permissionMode: "allowlist" } });
+  const pa = await waitFor(async () => (await runOf(a.taskId)).pendingAsk, 15000, "allowlist: it waits");
   assert.deepEqual([pa.tool, pa.plan], ["createPlan", true]);
-  const b = await spawnTask("cursor builds", "stub:cursorask=build", { opts: { agent: "cursor", permissionMode: "acceptEdits" } });
+  const b = await spawnTask("cursor builds", "stub:cursorask=build", { opts: { agent: "cursor", permissionMode: "allowlist" } });
   const built = await waitFor(async () => {
     const r = (await replies(b.taskId)).pop();
     return r && r.state === "done" && r;
@@ -485,19 +528,19 @@ test("a Cursor turn that ends on its plan waits on it in any mode, Bypass too; o
   // Relay on, Bypass: relay approves the plan the turn ended on, tagged as relay's, and the next turn builds it.
   await relay(true);
   t0.after(() => relay(false));
-  const r = await spawnTask("cursor relay bypass", "stub:cursorask=plan", { opts: { agent: "cursor", permissionMode: "bypassPermissions" } });
+  const r = await spawnTask("cursor relay bypass", "stub:cursorask=plan", { opts: { agent: "cursor", permissionMode: "run-everything" } });
   await waitFor(statusIs(r.taskId, "ready-for-review"), 20000, "approved and built");
   assert.equal((await runOf(r.taskId)).pendingAsk, undefined, "nothing waits on you");
   assert.deepEqual([planOf((await replies(r.taskId))[0]).ask.state, planOf((await replies(r.taskId))[0]).ask.by], ["allowed", "relay"]);
   assert.match(prompts(r.taskId)[1], /^\[harness\] Relay is on, so Bridge approved your plan\. Build it now, then update your report\. Build later asks straight away too/, "outside plan mode it needn't stop on the next plan");
-  assert.equal(await modeOf(r.taskId), "bypassPermissions", "no mode to leave");
+  assert.equal(await modeOf(r.taskId), "run-everything", "no mode to leave");
   const line = relayLines().find((e) => e.taskId === r.taskId && e.handled === "relay");
   assert.deepEqual([line.text, line.what, line.ask], ['approved the plan "Download each file once per export (v1)"; building it', "plan", "Download each file once per export (v1)"]);
   // Relay on, plan mode: the same, and the chat goes to its working mode.
   const rp = await spawnTask("cursor relay plan", "stub:cursorask=plan", { opts: { agent: "cursor", permissionMode: "plan" } });
   await waitFor(statusIs(rp.taskId, "ready-for-review"), 20000, "approved and built");
-  assert.equal(await modeOf(rp.taskId), "bypassPermissions");
-  assert.ok(relayLines().some((e) => e.taskId === rp.taskId && e.handled === "relay" && e.text === 'approved the plan "Download each file once per export (v1)"; building in bypassPermissions'));
+  assert.equal(await modeOf(rp.taskId), "run-everything");
+  assert.ok(relayLines().some((e) => e.taskId === rp.taskId && e.handled === "relay" && e.text === 'approved the plan "Download each file once per export (v1)"; building in Run Everything'));
 });
 
 test("Codex under relay: full access to build in; plan is its own plan mode, approved as it proposes and built on in full access in the same process; a steer goes in through turn/steer; an agent switch moves the mode", async (t0) => {
@@ -506,7 +549,7 @@ test("Codex under relay: full access to build in; plan is its own plan mode, app
   // Bridge can't decide Codex's prompts, and its accept-edits sandbox can't commit, push or write the report.
   const full = await spawnTask("codex relay", "stub:report=ready-for-review", { opts: { agent: "codex" } });
   await waitFor(statusIs(full.taskId, "ready-for-review"), 15000, "report");
-  assert.equal(await modeOf(full.taskId), "bypassPermissions");
+  assert.equal(await modeOf(full.taskId), "full-access");
   const sandboxes = (id) => stubLines(id).filter((l) => l.rpc === "turn/start").map((l) => l.params.sandboxPolicy.type);
   assert.deepEqual(sandboxes(full.taskId), ["dangerFullAccess"]);
 
@@ -517,17 +560,17 @@ test("Codex under relay: full access to build in; plan is its own plan mode, app
   assert.deepEqual(starts.map((l) => (l.params.collaborationMode || {}).mode), ["plan", "default"], "Codex's own plan mode, then out of it");
   assert.deepEqual([...new Set(starts.map((l) => l.pid))].length, 1, "the build in the same process and thread");
   assert.ok(!stubLines(t.taskId).some((l) => l.rpc === "thread/resume"));
-  assert.equal(await modeOf(t.taskId), "bypassPermissions");
+  assert.equal(await modeOf(t.taskId), "full-access");
   assert.ok(relayLines().some((e) => e.taskId === t.taskId && e.text === 'approved the plan "Add the store"'));
 
   // Handed to another agent while on its agent's working mode, a worker takes the new agent's; a mode you set stays.
   const claude = await spawnTask("relay handoff", "stub:report=ready-for-review", { opts: { agent: "claude" }, start: false });
   assert.equal(await modeOf(claude.taskId), "acceptEdits");
   assert.equal(cliAs({ BRIDGE_ROLE: "orchestrator" }, "agent", claude.taskId, "codex").code, 0);
-  assert.equal(await modeOf(claude.taskId), "bypassPermissions");
+  assert.equal(await modeOf(claude.taskId), "full-access");
   assert.equal((await api("POST", `/api/runs/${claude.taskId}/opts`, { opts: { agent: "claude" } })).opts.permissionMode, "acceptEdits");
   assert.equal((await api("POST", `/api/runs/${claude.taskId}/opts`, { opts: { permissionMode: "manual" } })).ok, true);
-  assert.equal((await api("POST", `/api/runs/${claude.taskId}/opts`, { opts: { agent: "codex" } })).opts.permissionMode, "manual");
+  assert.equal((await api("POST", `/api/runs/${claude.taskId}/opts`, { opts: { agent: "codex" } })).opts.permissionMode, "read-only", "its rung, as Codex's own");
   // Handed to Codex while its Claude turn plans: the approval builds this turn in Claude's mode, the next in Codex's.
   const mid = await spawnTask("relay plan handoff", "stub:wait=2\nstub:ask=plan\nstub:report=ready-for-review", { opts: { agent: "claude", permissionMode: "plan" } });
   await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(mid.taskId), 5000, "planning");
@@ -535,7 +578,7 @@ test("Codex under relay: full access to build in; plan is its own plan mode, app
   await waitFor(statusIs(mid.taskId, "ready-for-review"), 15000, "approved and built");
   const steps = (await api("GET", `/api/runs/${mid.taskId}`)).run.messages.filter((m) => m.role === "assistant").flatMap((m) => m.steps || []);
   assert.equal(steps.find((s) => s.name === "ExitPlanMode").ask.state, "allowed");
-  assert.equal(await modeOf(mid.taskId), "bypassPermissions");
+  assert.equal(await modeOf(mid.taskId), "full-access");
 
   // Codex takes a steer into the running turn (turn/steer), in the same process.
   const s = await spawnTask("codex steer", "stub:wait=2", { opts: { agent: "codex" } });

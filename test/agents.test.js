@@ -159,8 +159,8 @@ test("a resumed Devin session skips its replay, takes the chat's mode and model,
   assert.deepEqual(d.ad.answer(ask.request_id, { behavior: "allow" }), [], "answered once");
   const evs = d.feed(d.update({ sessionUpdate: "tool_call_update", toolCallId: "x1", status: "failed", content: [{ type: "content", content: { type: "text", text: "Tool execution was rejected" } }] }, { "cognition.ai/rejected": true }));
   assert.deepEqual(evs[0].message.content[0], { type: "tool_result", tool_use_id: "x1", content: "Cache the results too.", is_error: false }, "sent back with your words, not failed");
-  // Approved, it leaves plan mode into the mode it builds in: bypass, else accept-edits.
-  for (const [to, option] of [["bypassPermissions", "plan_bypass"], ["acceptEdits", "plan_accept_edits"], ["manual", "plan_accept_edits"]]) {
+  // Approved, it leaves plan mode into the mode it builds in: bypass, else accept-edits, Ask's too.
+  for (const [to, option] of [["bypass", "plan_bypass"], ["accept-edits", "plan_accept_edits"], ["ask", "plan_accept_edits"]]) {
     d.feed(d.update({ sessionUpdate: "tool_call", toolCallId: `x-${to}`, title: "Exit plan mode", kind: "switch_mode", rawInput: { plan: "Cache the search." } }, { "cognition.ai/inferenceToolName": "exit_plan_mode" }));
     const again = d.feed({ jsonrpc: "2.0", id: `p-${to}`, method: "session/request_permission", params: { sessionId: "s1", toolCall: { toolCallId: `x-${to}` }, options: planOptions } }).at(-1);
     d.ad.answer(again.request_id, { behavior: "allow" }, to);
@@ -808,4 +808,24 @@ test("a role's MCP pick reaches Codex: each server Codex's files name and the pi
     else process.env.CODEX_HOME = was;
     fs.rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("an agent changing its own mode mid-turn is a step, a warning whenever it leaves Plan: Devin's mode updates, Cursor's switchMode", () => {
+  const { modeStep } = require("../server/stream");
+  const d = devin({ permissionMode: "smart" });
+  d.ad.prompt("Tidy the exporter.");
+  d.reply({ protocolVersion: 1 });
+  d.reply({ sessionId: "s1", modes: modes("smart"), configOptions: [] });
+  const moved = (id) => d.feed(d.update({ sessionUpdate: "current_mode_update", currentModeId: id })).filter((e) => e.subtype === "mode_changed").map((e) => [e.from, e.to]);
+  assert.deepEqual(moved("smart"), [], "the mode Bridge set says nothing");
+  assert.deepEqual(moved("plan"), [["smart", "plan"]]);
+  assert.deepEqual(moved("bypass"), [["plan", "bypass"]]);
+  assert.deepEqual(modeStep("devin", "smart", { from: "smart", to: "plan" }), { kind: "mode", text: "Devin switched itself from Smart to Plan; its next turn starts in Smart again" });
+  assert.deepEqual(modeStep("devin", "smart", { from: "plan", to: "bypass" }), { kind: "mode", text: "Devin switched itself from Plan to Bypass Permissions without an approved plan; its next turn starts in Smart again", warn: true }, "a turn that didn't start in Plan warns too");
+
+  const c = agents.adapter("cursor");
+  const evs = c.line(JSON.stringify({ type: "tool_call", subtype: "completed", call_id: "sm1", tool_call: { switchModeToolCall: { args: { targetModeId: "agent" }, result: { success: { fromModeId: "plan", toModeId: "agent" } } } } }));
+  const ev = evs.find((e) => e.subtype === "mode_changed");
+  assert.deepEqual([ev.from, ev.to], ["plan", "agent"]);
+  assert.equal(modeStep("cursor", "plan", ev).text, "Cursor switched itself from Plan to Agent without an approved plan; its next turn starts in Plan again");
 });

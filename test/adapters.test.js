@@ -11,7 +11,7 @@ const PORT = 20400 + Math.floor(Math.random() * 198);
 const { DATA, api, waitFor, statusIs, idle, spawnTask, stubLines, argvOf, modeOf, replies } = require("./rig")(PORT);
 
 test("a Codex chat streams over its app server, and its next turn resumes the thread in the same sandbox", async () => {
-  const t = await spawnTask("codex sandbox", "stub:wait=2\nstub:report=ready-for-review", { opts: { agent: "codex", permissionMode: "acceptEdits" } });
+  const t = await spawnTask("codex sandbox", "stub:wait=2\nstub:report=ready-for-review", { opts: { agent: "codex", permissionMode: "default" } });
   const last = async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "assistant").pop();
   await waitFor(async () => {
     const m = await last();
@@ -40,7 +40,7 @@ test("a Codex chat streams over its app server, and its next turn resumes the th
 });
 
 test("a Devin chat's / list is Devin's own: its built-ins and skills, less what Bridge's pickers own", async () => {
-  const t = await spawnTask("devin commands", "stub:report=ready-for-review", { opts: { agent: "devin", permissionMode: "acceptEdits" } });
+  const t = await spawnTask("devin commands", "stub:report=ready-for-review", { opts: { agent: "devin", permissionMode: "accept-edits" } });
   await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "report");
   const { commands } = await api("GET", `/api/commands?runId=${t.taskId}`);
   const by = Object.fromEntries(commands.map((c) => [c.name, c]));
@@ -54,7 +54,7 @@ test("a Devin chat's / list is Devin's own: its built-ins and skills, less what 
 
 test("Compact is native where the agent has it headless: Codex's thread/compact/start, Devin's /compact; Cursor, and a focus they can't take, get a briefing", async () => {
   const compacted = async (agent, body = {}) => {
-    const t = await spawnTask(`${agent} compacts`, "stub:report=ready-for-review", { opts: { agent, permissionMode: "acceptEdits" } });
+    const t = await spawnTask(`${agent} compacts`, "stub:report=ready-for-review", { opts: { agent, permissionMode: "edits" } });
     await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, `${agent}'s report`);
     await waitFor(idle(t.taskId), 5000, "idle");
     const session = (await api("GET", `/api/runs/${t.taskId}`)).run.agentSessions[agent];
@@ -89,7 +89,7 @@ test("Compact is native where the agent has it headless: Codex's thread/compact/
 });
 
 test("a Devin turn streams over ACP as it runs, and its next turn loads the same session in the chat's mode: plan, which asks you to leave it", async () => {
-  const t = await spawnTask("devin stream", "stub:wait=2\nstub:report=ready-for-review", { opts: { agent: "devin", permissionMode: "acceptEdits" } });
+  const t = await spawnTask("devin stream", "stub:wait=2\nstub:report=ready-for-review", { opts: { agent: "devin", permissionMode: "accept-edits" } });
   const last = async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "assistant").pop();
   await waitFor(async () => {
     const m = await last();
@@ -119,7 +119,7 @@ test("a Devin turn streams over ACP as it runs, and its next turn loads the same
   assert.equal((await api("POST", `/api/runs/${t.taskId}/answer`, { askId: ask.id, behavior: "allow" })).ok, true);
   await waitFor(idle(t.taskId), 10000, "idle");
   assert.equal(stubLines(t.taskId).find((l) => l.answered).answered.outcome.optionId, "plan_bypass", "built on in your default mode, Bypass");
-  assert.equal(await modeOf(t.taskId), "bypassPermissions");
+  assert.equal(await modeOf(t.taskId), "bypass");
   const calls = stubLines(t.taskId).filter((l) => l.rpc).map((l) => [l.rpc, l.params.sessionId || "", l.params.modeId || ""]);
   const session = `dv-${stubLines(t.taskId).find((l) => l.argv).pid}`;
   assert.deepEqual(calls, [["session/new", "", ""], ["session/prompt", session, ""], ["session/load", session, ""], ["session/set_mode", session, "plan"], ["session/prompt", session, ""]]);
@@ -131,7 +131,7 @@ test("Codex asks as its own modes do, and you answer: Read Only asks before a fi
   const pendingOf = async (id) => waitFor(async () => (await api("GET", `/api/runs/${id}`)).run.pendingAsk, 10000, `${id} asks you`);
   const answered = (id) => waitFor(() => (stubLines(id).find((l) => l.answered) || {}).answered, 10000, `${id} answered`);
 
-  const edits = await spawnTask("codex auto", "stub:codexask=command\nstub:report=ready-for-review", { opts: { agent: "codex", permissionMode: "acceptEdits" } });
+  const edits = await spawnTask("codex auto", "stub:codexask=command\nstub:report=ready-for-review", { opts: { agent: "codex", permissionMode: "default" } });
   const push = await pendingOf(edits.taskId);
   const card = (await api("GET", "/api/inbox")).permissions.find((p) => p.runId === edits.taskId);
   assert.deepEqual([card.tool, card.command, card.always], ["Bash", "git push origin feat", false], "its own prompt, on its card");
@@ -140,7 +140,7 @@ test("Codex asks as its own modes do, and you answer: Read Only asks before a fi
   await waitFor(statusIs(edits.taskId, "ready-for-review"), 15000, "report");
   assert.deepEqual(turnStarts(edits.taskId), [["workspaceWrite", "on-request", ""]]);
 
-  const manual = await spawnTask("codex read only", "stub:codexask=edit\nstub:report=ready-for-review", { opts: { agent: "codex", permissionMode: "manual" } });
+  const manual = await spawnTask("codex read only", "stub:codexask=edit\nstub:report=ready-for-review", { opts: { agent: "codex", permissionMode: "read-only" } });
   const edit = await pendingOf(manual.taskId);
   assert.equal(edit.tool, "Edit");
   assert.equal((await api("POST", `/api/runs/${manual.taskId}/answer`, { askId: edit.id, behavior: "deny", message: "not yet" })).ok, true);
@@ -167,16 +167,16 @@ test("Codex asks as its own modes do, and you answer: Read Only asks before a fi
   await waitFor(statusIs(plan.taskId, "ready-for-review"), 15000, "built after the plan");
   assert.deepEqual(turnStarts(plan.taskId), [["readOnly", "on-request", "plan"], ["dangerFullAccess", "never", "default"]], "your default, Bypass, out of plan mode");
   assert.equal(argvOf(plan.taskId).length, 1, "one process");
-  assert.equal(await modeOf(plan.taskId), "bypassPermissions");
+  assert.equal(await modeOf(plan.taskId), "full-access");
   assert.equal(stubLines(plan.taskId).filter((l) => l.prompt).pop().prompt, "Implement the plan.");
 
-  const full = await spawnTask("codex full", "stub:report=ready-for-review", { opts: { agent: "codex", permissionMode: "bypassPermissions" } });
+  const full = await spawnTask("codex full", "stub:report=ready-for-review", { opts: { agent: "codex", permissionMode: "full-access" } });
   await waitFor(statusIs(full.taskId, "ready-for-review"), 15000, "report");
   assert.deepEqual(turnStarts(full.taskId), [["dangerFullAccess", "never", ""]]);
 });
 
 test("Devin's permission requests come to you as its own prompts", async () => {
-  const t = await spawnTask("devin asks", "stub:devinask\nstub:report=ready-for-review", { opts: { agent: "devin", permissionMode: "acceptEdits" } });
+  const t = await spawnTask("devin asks", "stub:devinask\nstub:report=ready-for-review", { opts: { agent: "devin", permissionMode: "accept-edits" } });
   const ask = await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.pendingAsk, 10000, "it asks you");
   const card = (await api("GET", "/api/inbox")).permissions.find((p) => p.runId === t.taskId);
   assert.deepEqual([card.tool, card.command], ["Bash", "git push origin feat"]);
@@ -192,7 +192,7 @@ test("Devin's permission requests come to you as its own prompts", async () => {
 });
 
 test("a Devin process that dies mid-turn says why: its error line, not its INFO, and no protocol words", async () => {
-  const t = await spawnTask("devin dies", "stub:exit", { opts: { agent: "devin", permissionMode: "acceptEdits" } });
+  const t = await spawnTask("devin dies", "stub:exit", { opts: { agent: "devin", permissionMode: "accept-edits" } });
   await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.some((m) => m.role === "assistant" && m.state === "error"), 15000, "the failed turn");
   // Its reason comes on stderr after stdout has closed: it's there once the turn has ended.
   await waitFor(idle(t.taskId), 10000, "idle");
@@ -203,7 +203,7 @@ test("a Devin process that dies mid-turn says why: its error line, not its INFO,
 });
 
 test("an interrupted first Devin turn keeps its session: the message sent with the interrupt resumes it", async () => {
-  const t = await spawnTask("devin interrupt", "stub:wait=4", { opts: { agent: "devin", permissionMode: "bypassPermissions" } });
+  const t = await spawnTask("devin interrupt", "stub:wait=4", { opts: { agent: "devin", permissionMode: "bypass" } });
   const replies = async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "assistant");
   await waitFor(async () => ((await replies()).at(-1)?.steps || []).some((s) => s.text === "Devin stub "), 10000, "mid-turn");
   assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "and now this", mode: "interrupt" })).interrupted, true);
@@ -217,7 +217,7 @@ test("an interrupted first Devin turn keeps its session: the message sent with t
 });
 
 test("a Devin turn takes a steer: a further prompt mid-turn, read with the turn's end, in the same reply", async () => {
-  const t = await spawnTask("devin steer", "stub:wait=3\nstub:report=ready-for-review", { opts: { agent: "devin", permissionMode: "bypassPermissions" } });
+  const t = await spawnTask("devin steer", "stub:wait=3\nstub:report=ready-for-review", { opts: { agent: "devin", permissionMode: "bypass" } });
   const replies = async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "assistant");
   await waitFor(async () => ((await replies()).at(-1)?.steps || []).some((s) => s.text === "Devin stub "), 10000, "mid-turn");
   assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "mind the empty case", mode: "steer" })).steered, true);

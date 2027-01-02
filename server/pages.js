@@ -108,7 +108,7 @@ function rowsOf(m) {
     if (fold) {
       run++;
       if (tool) tools++;
-    } else if (tool || ["steer", "artifact"].includes(s.kind) || (s.kind === "text" && s.text)) {
+    } else if (tool || ["steer", "artifact", "mode"].includes(s.kind) || (s.kind === "text" && s.text)) {
       close();
       rows++;
     }

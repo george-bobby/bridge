@@ -14,6 +14,8 @@ const plan = require("./plan");
 const projects = require("./projects");
 const env = require("./env");
 const store = require("./store");
+const modes = require("./modes");
+const agents = require("./agents");
 const bus = require("./bus");
 const tasks = require("./tasks");
 const relay = require("./relay");
@@ -698,7 +700,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     // Approve All never takes an outward write.
     const project = job.project ? projects.get(job.project) : null;
     const on = covered(runId, job.project);
-    const bypass = job.permissionMode === "bypassPermissions";
+    const bypass = modes.full(job.permissionMode);
     const verdict = NOT_PERMISSION.has(tool) ? null : policyVerdict(runId, job, tool, input, { project, on, bypass });
     job.asks.get(askId).routine = relay.routine({ tool, input, verdict, requiresUser: ask.requiresUser, reason: ask.reason });
     const auto = relay.live(on, { tool, input, verdict, bypass, requiresUser: ask.requiresUser, reason: ask.reason, detail }, { user: env.slackUserName });
@@ -1004,10 +1006,11 @@ function wire(child, runId, msgId, kind, gate = null) {
   if (owner) {
     owner.idle = () => keptOpen && !inTurn && !owner.stopped && !child.stdin.writableEnded;
     const turnOpts = (run, config, text) => {
-      let opts = store.jobOpts(config || store.readConfig(), run);
+      const cfg = config || store.readConfig();
+      let opts = store.jobOpts(cfg, run);
       const choice = owner.role === "orchestrator" ? adaptive.choose(run, text, { permissionMode: opts.permissionMode, fallback: opts }) : null;
       if (choice) opts = { ...opts, ...adaptive.opts(choice) };
-      return { opts, choice };
+      return { opts: { ...opts, permissionMode: store.modeAfter(cfg, run, opts) }, choice };
     };
     /** Idle, and the chat still runs as this process started: another agent, mode, model, effort, speed or window needs a new one. */
     owner.canTake = (config, text = "") => {
@@ -1105,6 +1108,11 @@ function wire(child, runId, msgId, kind, gate = null) {
       s.read = true;
       if (s.i >= 0) steerAt(s, "unread");
       giveBack(s);
+      return;
+    }
+    // The agent changed its own mode mid-turn (Cursor's switchMode, Devin's current_mode_update).
+    if (ev.type === "system" && ev.subtype === "mode_changed") {
+      addStep(modeStep((owner && owner.agent) || "claude", (owner && owner.permissionMode) || "", ev));
       return;
     }
     if (ev.type === "system" && ev.subtype === "background_tasks_changed") {
@@ -1558,4 +1566,12 @@ function describeTool(block) {
   }
 }
 
-module.exports = { wire, writeLine, addLiveStep, flushLive, flushWait };
+/** The step for an agent changing its own mode mid-turn: a warning when it leaves Plan, as an approved plan's exit is never reported. */
+function modeStep(agent, chat, ev) {
+  const name = (id) => ({ agent: "Agent", debug: "Debug" })[id] || modes.nameOf(agent, id);
+  const unplanned = ev.from === "plan";
+  const text = `${agents.AGENTS[agent].label} switched itself from ${name(ev.from)} to ${name(ev.to)}${unplanned ? " without an approved plan" : ""}; its next turn starts in ${modes.nameOf(agent, chat)} again`;
+  return { kind: "mode", text, ...(unplanned ? { warn: true } : {}) };
+}
+
+module.exports = { wire, writeLine, addLiveStep, flushLive, flushWait, modeStep };

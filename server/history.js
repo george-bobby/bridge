@@ -10,7 +10,7 @@
  *
  * Everything here is read-only: the files belong to the agents. Cursor and
  * Devin keep SQLite databases, opened read-only with node:sqlite. The one
- * write is a Cursor chat's stored mode, out of plan mode (`cursorLeavePlan`).
+ * write is a Cursor chat's stored mode and approval level (`cursorMode`).
  * BRIDGE_HISTORY_HOME points every path at a scratch home in tests.
  */
 
@@ -549,18 +549,39 @@ function cursorMeta(db) {
 }
 
 /**
- * Cursor resumes a chat in the mode its meta row keeps, which the turn that
- * started it set: a chat started with `--mode plan` is in plan mode again at
- * every later turn, whatever a turn switched to, so it plans and stops on
- * each message (`--mode` has plan and ask, nothing to switch back with). A
- * turn outside plan mode sets it back to agent first (jobs.launchAgent).
- * True when it changed.
+ * Cursor resumes a chat in the mode and approval level its meta row keeps,
+ * and its flags only ever add to them: `--mode` sets plan or ask, `--force`
+ * Run Everything, `--auto-review` Auto-review, and nothing clears one. So a
+ * chat once planned plans again at every turn, and one once on Run Everything
+ * runs everything whatever its mode says now. Before every resumed turn
+ * (jobs.launchAgent) the row is set to the chat's mode (server/modes.js):
+ * Auto-review as Allowlist, which `--auto-review` then raises only where the
+ * classifier is available (else Cursor falls back to Allowlist). True when
+ * it changed, false when it matched or the chat has no store; a store it
+ * can't look up, read or write throws.
  */
-function cursorLeavePlan(id) {
+function cursorMode(id, mode) {
+  if (!id) return false;
   const m = sqliteModule();
-  if (!m || !id) return false;
-  const db = ls(cursorDir()).map((h) => path.join(cursorDir(), h.name, id, "store.db")).find((f) => stat(f));
+  if (!m) throw new Error("node:sqlite is unavailable");
+  // Only a store that isn't there is missing: any other error finding it throws.
+  const absent = (e) => e.code === "ENOENT" || e.code === "ENOTDIR";
+  let homes = [];
+  try {
+    homes = fs.readdirSync(cursorDir(), { withFileTypes: true });
+  } catch (e) {
+    if (!absent(e)) throw e;
+  }
+  const db = homes.map((h) => path.join(cursorDir(), h.name, id, "store.db")).find((f) => {
+    try {
+      return !!fs.statSync(f);
+    } catch (e) {
+      if (absent(e)) return false;
+      throw e;
+    }
+  });
   if (!db) return false;
+  const want = { mode: mode === "plan" ? "plan" : mode === "ask" ? "search" : "default", approvalMode: mode === "run-everything" ? "unrestricted" : "allowlist", isRunEverything: mode === "run-everything" };
   let conn;
   try {
     conn = new m.DatabaseSync(db);
@@ -569,12 +590,10 @@ function cursorLeavePlan(id) {
     const v = row ? String(row.value) : "";
     const hex = /^[0-9a-f]+$/i.test(v);
     const meta = JSON.parse(hex ? Buffer.from(v, "hex").toString("utf8") : v);
-    if (meta.mode !== "plan") return false;
-    const text = JSON.stringify({ ...meta, mode: "agent" });
+    if (Object.keys(want).every((k) => meta[k] === want[k])) return false;
+    const text = JSON.stringify({ ...meta, ...want });
     conn.prepare("update meta set value = ? where key = '0'").run(hex ? Buffer.from(text).toString("hex") : text);
     return true;
-  } catch {
-    return false;
   } finally {
     try {
       if (conn) conn.close();
@@ -849,4 +868,4 @@ if (!isMainThread && workerData && workerData.fn) {
   }
 }
 
-module.exports = { list, read, listAsync, readAsync, known, tidy, AGENTS, cleanPrompt, isNoise, readPrompt, devinActivity, cursorLeavePlan };
+module.exports = { list, read, listAsync, readAsync, known, tidy, AGENTS, cleanPrompt, isNoise, readPrompt, devinActivity, cursorMode };
