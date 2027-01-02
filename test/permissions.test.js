@@ -440,6 +440,21 @@ test("Cursor's questions: none recommended, a multi-select; a message you send i
   assert.ok(!stubLines(r.taskId).find((l) => l.prompt != null).prompt.includes(CURSOR_ASKS), "relay's Cursor decides for itself: not told to wait");
 });
 
+test("a Cursor chat moved off Run Everything stops running everything: its stored flag goes off before the next turn", async () => {
+  const t = await spawnTask("cursor narrows", "stub:report=ready-for-review", { opts: { agent: "cursor", permissionMode: "run-everything" } });
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "first turn");
+  await waitFor(idle(t.taskId), 10000, "turn over");
+  // Cursor keeps Run Everything in the chat once a --force turn ran, and a resume without flags inherits it.
+  const store = cursorStore(`cu-${stubLines(t.taskId).find((l) => l.argv).pid}`, "default");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/opts`, { opts: { permissionMode: "allowlist" } })).ok, true);
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "Carry on." })).ok, true);
+  await waitFor(async () => argvOf(t.taskId).length === 2, 10000, "the next turn");
+  await waitFor(idle(t.taskId), 10000, "turn over");
+  const last = argvOf(t.taskId).pop();
+  assert.ok(last.includes("--resume") && !last.includes("--force"), "no --force");
+  assert.deepEqual(store(), { agentId: "x", name: "New Agent", mode: "default", approvalMode: "allowlist", isRunEverything: false }, "the chat's own flag is off too");
+});
+
 test("a Cursor turn that ends on its plan waits on it in any mode, Bypass too; one that builds after it doesn't; relay approves it, tagged, and the next turn builds", async (t0) => {
   const runOf = async (id) => (await api("GET", `/api/runs/${id}`)).run;
   const replies = async (id) => (await runOf(id)).messages.filter((m) => m.role === "assistant");
