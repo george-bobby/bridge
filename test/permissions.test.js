@@ -5,9 +5,30 @@
 
 const test = require("node:test");
 const assert = require("node:assert");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { DatabaseSync } = require("node:sqlite");
 
 const PORT = 27700 + Math.floor(Math.random() * 198);
-const { REPO, startServer, stopServer, api, cliAs, waitFor, meta, statusIs, idle, relay, spawnTask, stubLines, argvOf, modeFlag, modeOf, relayLines, messagesOf } = require("./rig")(PORT);
+const HISTORY = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-history-"));
+const { REPO, startServer, stopServer, api, cliAs, waitFor, meta, statusIs, idle, relay, spawnTask, stubLines, argvOf, modeFlag, modeOf, relayLines, messagesOf } = require("./rig")(PORT, { env: { BRIDGE_HISTORY_HOME: HISTORY } });
+test.after(() => fs.rmSync(HISTORY, { recursive: true, force: true }));
+
+// Cursor's chat store (~/.cursor/chats/<workspace>/<chat>/store.db), its meta as Cursor writes it: hex JSON.
+function cursorStore(id, mode) {
+  const dir = path.join(HISTORY, ".cursor", "chats", "0123456789abcdef0123456789abcdef", id);
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "store.db");
+  const db = new DatabaseSync(file);
+  db.exec("create table meta (key text primary key, value text)");
+  db.prepare("insert into meta values ('0', ?)").run(Buffer.from(JSON.stringify({ agentId: "x", name: "New Agent", mode })).toString("hex"));
+  db.close();
+  return () => {
+    const r = new DatabaseSync(file, { readOnly: true });
+    try { return JSON.parse(Buffer.from(String(r.prepare("select value from meta where key = '0'").get().value), "hex").toString("utf8")); } finally { r.close(); }
+  };
+}
 const CURSOR_ASKS = `askQuestion returns "skipped" at once here, but Alex answers it after your turn ends, as your next message: don't decide or act on what you asked; do only what doesn't depend on it, then end the turn.`;
 
 test("a permission ask reaches the dashboard and the answer reaches the worker", async () => {
@@ -338,10 +359,13 @@ test("Cursor's questions and plan, skipped headless, wait for you after its turn
   await waitFor(idle(t.taskId), 10000, "turn over");
   assert.match(stubLines(t.taskId).filter((l) => l.prompt != null).pop().prompt, /Change the plan before I approve it:\n\nKeep the backfill out of it/);
   assert.equal(await modeOf(t.taskId), "plan", "sent back, still planning");
+  // Cursor keeps the mode a chat started in and resumes in it: the build turn puts it back to agent first.
+  const store = cursorStore(`cu-${stubLines(t.taskId).find((l) => l.argv).pid}`, "plan");
   assert.equal((await api("POST", `/api/runs/${t.taskId}/answer`, { askId: p3.id, behavior: "allow" })).mode, "bypassPermissions");
   await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "built");
   const last = argvOf(t.taskId).pop();
   assert.ok(last.includes("--force") && !last.includes("--mode"), "built in full access");
+  assert.deepEqual(store(), { agentId: "x", name: "New Agent", mode: "agent" }, "its stored mode, and nothing else, changed");
   assert.match(stubLines(t.taskId).filter((l) => l.prompt != null).pop().prompt, /I approved your plan "Download each file once per export \(v3\)"\. Build it now\./);
   assert.equal((await runOf()).pendingAsk, undefined);
   assert.equal((await summary()).ask, null);
