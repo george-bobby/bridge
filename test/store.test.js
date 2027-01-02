@@ -226,3 +226,11 @@ test("New task's text: the issue or thread link it starts a worker on, and your 
   assert.equal(linkIn(`${slack}\n\n[Attached image, read it with your file tool: /tmp/a.png]`).title, "", "a file is no title");
   for (const none of ["https://acme.slack.com/archives/C0123ABCD", "https://linear.app/acme/project/checkout", "fix the header", ""]) assert.equal(linkIn(none), null, none);
 });
+
+test("a streaming reply writes its run file again after ten times its last write, from 600ms to 5s", () => {
+  const { flushWait } = require("../server/stream");
+  assert.equal(flushWait(0), 600, "before any write");
+  assert.equal(flushWait(12), 600, "a short chat's write");
+  assert.equal(flushWait(450), 4500, "a long chat's on a busy Mac");
+  assert.equal(flushWait(3000), 5000, "never longer than 5s");
+});
