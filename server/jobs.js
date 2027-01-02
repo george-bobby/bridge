@@ -1099,6 +1099,8 @@ function answerAsk(runId, askId, decision) {
             .map(([k, v]) => [String(k).slice(0, 500), String(v).slice(0, 500)])
         )
       : null;
+  // Before the ask is spent: a message past the cap waits for you to shorten it, never goes cut.
+  if (behavior === "allow" && typeof decision.text === "string" && decision.text.length > asks.MESSAGE_MAX) throw new Error(`The message is over ${asks.MESSAGE_MAX.toLocaleString("en-US")} characters: shorten it, or Deny.`);
 
   job.asks.delete(askId);
   job.settle(askId, entry, {
@@ -1107,7 +1109,7 @@ function answerAsk(runId, askId, decision) {
     always: behavior === "allow" && decision.always === true,
     message: String((decision && decision.message) || "").slice(0, 2000),
     // A message it would send, as you edited it (stream.js settle).
-    ...(behavior === "allow" && typeof decision.text === "string" ? { text: decision.text.slice(0, 40000) } : {}),
+    ...(behavior === "allow" && typeof decision.text === "string" ? { text: decision.text } : {}),
   });
   return { ok: true, behavior };
 }

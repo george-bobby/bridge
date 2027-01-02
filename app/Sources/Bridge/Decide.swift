@@ -823,10 +823,24 @@ enum Mrkdwn {
         (#"(?m)^(\s*)•\s+"#, "$1- "),
     ]
 
+    /// Code spans and fenced blocks, shown as written.
+    static let code = try! NSRegularExpression(pattern: "```[\\s\\S]*?```|`[^`\\n]+`")
+
     static func markdown(_ s: String) -> String {
+        let ns = s as NSString
+        var out = "", at = 0
+        for m in code.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
+            out += prose(ns.substring(with: NSRange(location: at, length: m.range.location - at))) + ns.substring(with: m.range)
+            at = m.range.location + m.range.length
+        }
+        out += prose(ns.substring(from: at))
+        return out.replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">").replacingOccurrences(of: "&amp;", with: "&")
+    }
+
+    static func prose(_ s: String) -> String {
         var t = s
         for (p, r) in rules { t = t.replacingOccurrences(of: p, with: r, options: .regularExpression) }
-        return t.replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">").replacingOccurrences(of: "&amp;", with: "&")
+        return t
     }
 }
 

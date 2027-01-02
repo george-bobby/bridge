@@ -80,6 +80,7 @@ async function status({ refresh = false } = {}) {
   if (refresh) {
     users.clear();
     channels.clear();
+    recipients.clear();
   }
   if (!me || refresh || Date.now() - meAt > 10 * 60_000) {
     const a = await call("auth.test");

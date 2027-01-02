@@ -31,17 +31,25 @@ let steerSeq = 0; // steers in the order they were sent, across chats and proces
 /**
  * A message you edited for an agent whose approval can't carry an edited
  * input (agents.js `answer`: Codex, Devin), by chat: refused with your text
- * to send again, its resend within the hour, word for word to the same
- * place, is already yours and goes without asking twice.
+ * to send again, its resend within the hour, the same call with exactly your
+ * text and nothing else changed, is already yours and goes without asking twice.
  */
 const resends = new Map();
-function resent(runId, tool, m) {
+/** A value's JSON with object keys sorted: two calls compare whatever order their arguments came in. */
+const canon = (v) => JSON.stringify(v, (_, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x));
+function resent(runId, tool, input) {
   const r = resends.get(runId);
-  if (r && Date.now() - r.at > 3600_000) resends.delete(runId);
-  if (!r || r.tool !== tool || r.to !== m.to || r.thread !== m.thread || r.text.trim() !== m.text.trim()) return false;
+  if (!r) return false;
+  if (Date.now() - r.at > 3600_000) {
+    resends.delete(runId);
+    return false;
+  }
+  if (r.tool !== tool || r.input !== canon(input)) return false;
   resends.delete(runId);
   return true;
 }
+/** Line breaks as one `\n`: a form's CRLF is no edit. */
+const lf = (s) => String(s).replace(/\r\n?/g, "\n");
 
 /** One NDJSON frame to a child's stdin. Silent on a closed pipe: every caller
  *  is answering something, and a session that has already gone is not an error
@@ -625,7 +633,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     const lifted = asks.lift(tool, input);
     // A message it would send: the card shows it whole and lets you edit it (settle).
     const message = NOT_PERMISSION.has(tool) ? null : asks.message(tool, input);
-    const again = !!message && resent(runId, tool, message);
+    const again = !!message && resent(runId, tool, input);
     const ask = {
       id: askId,
       requestId: ev.request_id,
@@ -739,9 +747,9 @@ function wire(child, runId, msgId, kind, gate = null) {
     const sends = entry.ask && entry.ask.message;
     // Your edit of a message it would send goes out as the call's own input;
     // an agent whose approval can't carry one is refused with your text to send again (resends).
-    const edited = behavior === "allow" && sends && typeof text === "string" && text.trim() && text !== entry.input[sends.field] ? text : "";
+    const edited = behavior === "allow" && sends && typeof text === "string" && text.trim() && lf(text) !== lf(entry.input[sends.field]) ? text : "";
     const again = !!edited && !!(owner && owner.answer);
-    if (again) resends.set(runId, { tool: entry.tool, to: sends.to, thread: sends.thread, text: edited, at: Date.now() });
+    if (again) resends.set(runId, { tool: entry.tool, input: canon({ ...entry.input, [sends.field]: edited }), at: Date.now() });
     const message = again ? `${env.slackUserName} edited this message before it went out. Send it again with exactly this text, to the same ${sends.thread ? "thread" : "recipient"}, changing nothing else:\n\n${edited}` : decision.message;
     const allow = behavior === "allow" && !again;
     const suggestions = (entry.ask && entry.ask.suggestions) || [];

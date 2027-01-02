@@ -821,7 +821,7 @@ struct StepView: View, Equatable {
             } else {
                 VStack(alignment: .leading, spacing: 8.z) {
                     if let t = task { TaskCard(task: t, runId: runId) } else { ToolView(step: step, live: live, closed: closedEdits && step["ask"]["state"].string != "pending") }
-                    if !step["ask"].isNull { AskCard(ask: step["ask"], runId: runId) }
+                    if !step["ask"].isNull { AskCard(ask: step["ask"], runId: runId, ok: step["ok"]) }
                 }
             }
         default:
@@ -1100,6 +1100,8 @@ struct AskCard: View {
     @Environment(AppModel.self) var model
     let ask: JSON
     let runId: String
+    /// The call's outcome once it ran (the step's `ok`): a message reads as sent only then.
+    var ok: JSON = .null
     @StateObject private var note = Box("")
     @StateObject private var busy = Box(false)
 
@@ -1151,13 +1153,22 @@ struct AskCard: View {
 
     var title: String { sends ? "Send this message?" : "Allow \(ask["display"].nonEmpty ?? ask["tool"].string)?" }
 
-    /// What became of a message: sent as it was, sent as you edited it, or
-    /// (an agent that can't take an edit) handed back to send as you wrote it.
+    func approved(_ edited: Bool) -> String {
+        switch ok {
+        case .bool(true): edited ? "Sent as you edited it" : "Sent"
+        case .bool(false): edited ? "Approved as you edited it, but it didn't send" : "Approved, but it didn't send"
+        default: edited ? "Approved as you edited it" : "Approved"
+        }
+    }
+
+    /// What became of a message: approved (sent once the call succeeded, or
+    /// failed), as it was or as you edited it, or (an agent that can't take
+    /// an edit) handed back to send as you wrote it.
     @ViewBuilder var settledMessage: some View {
         let edited = ask["edited"].nonEmpty
         let allowed = ask["state"].string == "allowed"
         VStack(alignment: .leading, spacing: 8.z) {
-            Text(allowed ? (edited == nil ? "Sent" : "Sent as you edited it") : edited == nil ? "Denied\(answerSuffix)" : "Handed back to send as you edited it")
+            Text(allowed ? approved(edited != nil) : edited == nil ? "Denied\(answerSuffix)" : "Handed back to send as you edited it")
                 .font(T.ui(12.5)).foregroundStyle(T.text2)
             if allowed || edited != nil {
                 MessageTo(message: ask["message"])

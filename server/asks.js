@@ -103,7 +103,9 @@ const MESSAGE_MAX = 40000;
  * An MCP call that sends a message (its tool sends, posts, replies, schedules
  * or adds a message), as its card shows it and you may edit it: `{to, thread,
  * text, field}`, `field` being the input key the text goes back in; null for
- * any other call, one with no text or recipient, or text past MESSAGE_MAX.
+ * any other call, one with no text or recipient, text past MESSAGE_MAX, or an
+ * argument the card doesn't show (a send time, cc, a subject): that one gets
+ * the whole call's card, so what you approve is all you saw.
  */
 function message(tool, input) {
   const m = /^mcp__.+?__(.+)$/.exec(String(tool || ""));
@@ -111,6 +113,8 @@ function message(tool, input) {
   const field = TEXT_FIELDS.find((k) => typeof input[k] === "string" && input[k].trim());
   const key = TO_FIELDS.find((k) => input[k] && (typeof input[k] === "string" || Array.isArray(input[k])));
   if (!field || !key || input[field].length > MESSAGE_MAX) return null;
+  const shown = new Set([field, key, "thread_ts", "thread_id"]);
+  if (Object.keys(input).some((k) => !shown.has(k) && input[k] != null && input[k] !== false && input[k] !== "")) return null;
   const to = [].concat(input[key]).map(String).join(", ");
   return { to, thread: String(input.thread_ts || input.thread_id || ""), text: input[field], field };
 }
@@ -255,4 +259,4 @@ function reply(g, { behavior = "allow", answers = null, message = "" } = {}, { p
   return { text: `Change the plan before I approve it:\n\n${note}\n\nPresent the revised plan when it's ready.`, label: "plan sent back", approve: false, steps: [[planStep.step, "denied", note]] };
 }
 
-module.exports = { LATER, MAX, isPlan, asked, questions, lift, message, planTitle, oneLine, unanswered, endsOnPlan, defer, group, close, reply };
+module.exports = { LATER, MAX, MESSAGE_MAX, isPlan, asked, questions, lift, message, planTitle, oneLine, unanswered, endsOnPlan, defer, group, close, reply };

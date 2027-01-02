@@ -165,11 +165,14 @@ test("a Slack post's card shows its text in a box to edit; Send sends the box, i
   assert.match(html, /<textarea name="text" rows="6">Shipped the export fix<\/textarea>/);
   const form = { csrf: field(html, "csrf"), run: field(html, "run"), ask: field(html, "ask"), back: "/m", behavior: "allow" };
   assert.match(decodeURIComponent((await page("/m/answer", { method: "POST", cookie, form: { ...form, text: " " } })).headers.location), /The message is empty/);
+  // Past the cap it waits for you to shorten it: the card stays.
+  assert.match(decodeURIComponent((await page("/m/answer", { method: "POST", cookie, form: { ...form, text: "z".repeat(40001) } })).headers.location), /over 40,000 characters/);
+  assert.ok((await api("GET", "/api/inbox")).permissions.some((p) => p.runId === t.taskId), "still waiting");
   const ok = await page("/m/answer", { method: "POST", cookie, form: { ...form, text: "Shipped it.\r\nThanks all" } });
-  assert.equal(ok.headers.location, "/m?said=Sent%20as%20you%20edited%20it");
+  assert.equal(ok.headers.location, "/m?said=Approved%20as%20you%20edited%20it");
   await waitFor(async () => JSON.stringify((await api("GET", `/api/runs/${t.taskId}`)).run.messages).includes('sent: \\"Shipped it.\\\\nThanks all\\"'), 15000, "the edit reached the worker");
   const events = (await api("GET", "/api/catchup?since=1h")).events.filter((e) => e.name === "mobile").map((e) => e.text);
-  assert.ok(events.includes("Windows Firefox: sent the message to C123, edited"), events.join("\n"));
+  assert.ok(events.includes("Windows Firefox: approved the message to C123, edited"), events.join("\n"));
 });
 
 test("an Inbox question is answered with an option and words; the worker hears both", async () => {

@@ -45,7 +45,9 @@ test("a plan is lifted whole from the call's input, its title its name or first 
 test("a message a call would send is lifted whole with its recipient and the field it goes back in; other calls aren't", () => {
   const text = `Hi Jordan\n${"x".repeat(9000)}`;
   assert.deepEqual(asks.message("mcp__claude_ai_Slack__slack_send_message", { channel_id: "D0JORDAN", message: text, thread_ts: "1.2" }), { to: "D0JORDAN", thread: "1.2", text, field: "message" });
-  assert.deepEqual(asks.message("mcp__slack__conversations_add_message", { channel_id: "C1", payload: "x", text: "hi" }), { to: "C1", thread: "", text: "hi", field: "text" });
+  assert.deepEqual(asks.message("mcp__slack__conversations_add_message", { channel_id: "C1", text: "hi", reply_broadcast: false }), { to: "C1", thread: "", text: "hi", field: "text" });
+  assert.equal(asks.message("mcp__slack__slack_schedule_message", { channel_id: "C1", message: "hi", post_at: 1767225600 }), null, "a send time the card doesn't show");
+  assert.equal(asks.message("mcp__slack__slack_send_message", { channel_id: "C1", message: "hi", reply_broadcast: true }), null, "nor a broadcast");
   assert.deepEqual(asks.message("mcp__gmail__send_email", { to: ["a@x.dev", "b@x.dev"], body: "hello" }), { to: "a@x.dev, b@x.dev", thread: "", text: "hello", field: "body" });
   assert.equal(asks.message("mcp__slack__slack_read_channel", { channel_id: "C1", message: "x" }), null, "a read");
   assert.equal(asks.message("mcp__slack__slack_send_message", { channel_id: "C1", message: " " }), null, "no text");

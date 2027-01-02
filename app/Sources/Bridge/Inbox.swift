@@ -76,7 +76,8 @@ struct InboxView: View {
         switch model.inboxTab {
         case "asks":
             if model.asks.isEmpty && model.permissions.isEmpty && model.chatAsks.isEmpty { EmptyState(icon: "checkmark.circle", title: "Nothing needs you") }
-            ForEach(model.permissions, id: \.self) { PermissionRow(p: $0).transition(.opacity) }
+            // By ask, not by value: a recipient's name arriving mustn't drop a draft being edited.
+            ForEach(model.permissions, id: \.askKey) { PermissionRow(p: $0).transition(.opacity) }
             ForEach(model.chatAsks) { ChatAskRow(s: $0).transition(.opacity) }
             ForEach(model.asks, id: \.self) { InboxAskRow(d: $0).transition(.opacity).tourAnchor("inbox.ask") }
         case "todos":
@@ -286,6 +287,11 @@ struct ChatAskRow: View {
 /// A live allow/deny prompt a session is blocked on. Allow runs the call
 /// once; Always allow (offered when the agent proposed its own rules) also
 /// trusts them for calls like it. Click the card's top to open the chat.
+extension JSON {
+    /// A live permission's identity (`jobs.liveAsks`), whatever else about it changes.
+    var askKey: String { self["runId"].string + "/" + self["askId"].string }
+}
+
 struct PermissionRow: View {
     @Environment(AppModel.self) var model
     let p: JSON

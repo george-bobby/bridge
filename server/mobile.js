@@ -435,10 +435,11 @@ function answer(form, device) {
   const text = ask.message && allow ? String(form.get("text") || "").replace(/\r\n?/g, "\n") : "";
   if (ask.message && allow && !text.trim()) throw new Error("The message is empty: write it, or Deny.");
   if (ask.message && allow) {
-    const edited = text !== ask.message.text;
-    jobs.answerAsk(runId, askId, { behavior: "allow", text });
-    record(runId, device, `sent the message to ${ask.message.name || ask.message.to}${edited ? ", edited" : ""}`);
-    return edited ? "Sent as you edited it" : "Sent";
+    // Untouched, it goes as the agent wrote it, its own line breaks and all.
+    const edited = text !== ask.message.text.replace(/\r\n?/g, "\n");
+    jobs.answerAsk(runId, askId, { behavior: "allow", ...(edited ? { text } : {}) });
+    record(runId, device, `approved the message to ${ask.message.name || ask.message.to}${edited ? ", edited" : ""}`);
+    return edited ? "Approved as you edited it" : "Approved";
   }
   jobs.answerAsk(runId, askId, { behavior: allow ? "allow" : "deny", always: how === "always" && ask.always, message: allow ? "" : note });
   if (ask.tool === "ExitPlanMode") {
@@ -832,7 +833,7 @@ const JS = `(function () {
   function busy() {
     var a = document.activeElement, i, t = document.getElementsByTagName("textarea");
     if (a && (a.tagName === "TEXTAREA" || a.tagName === "INPUT" || a.tagName === "SELECT")) return true;
-    for (i = 0; i < t.length; i++) if (t[i].value) return true;
+    for (i = 0; i < t.length; i++) if (t[i].value && t[i].value !== t[i].defaultValue) return true;
     return document.querySelectorAll("input:checked").length > 0;
   }
   var waiting = false;
