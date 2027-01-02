@@ -4,13 +4,14 @@ import SwiftUI
 // wakes when checks finish or a review lands) and a failed turn waiting for
 // its agent to answer again (both harness.watching, `model.watchFeed`), a
 // turn Bridge found stuck (the Inbox's), a chat among the heaviest on an
-// overloaded Mac (the feed's `load`), and schedules aimed at it. The
+// overloaded Mac (the feed's `load`), its heavy commands in the lane (the
+// feed's `lane`, server/lane.js), and schedules aimed at it. The
 // background strip over the composer (Tasks.swift) lists them beside the
 // subagents and background commands; an orchestrator's covers its scope.
 // A watch is quiet status: a still mark, live only while a PR's checks run.
 
 struct Watch: Identifiable, Hashable {
-    enum Kind: String { case pr, retry, stuck, load, schedule }
+    enum Kind: String { case pr, retry, stuck, load, lane, schedule }
     /// A PR's head commit CI, as the last look found it.
     enum Checks { case none, running, passed, failed }
     let kind: Kind
@@ -37,6 +38,8 @@ struct Watch: Identifiable, Hashable {
     var help = ""
     /// A stuck turn whose command's processes are idle: Stop command ends just that.
     var hung = false
+    /// A heavy command waiting for a lane slot, not running yet.
+    var waiting = false
 
     var icon: String {
         switch kind {
@@ -44,6 +47,7 @@ struct Watch: Identifiable, Hashable {
         case .retry: return "arrow.clockwise"
         case .stuck: return hung ? "cpu" : "pause.circle"
         case .load: return "gauge.with.dots.needle.67percent"
+        case .lane: return waiting ? "hourglass" : "square.stack.3d.up"
         case .schedule: return "clock"
         }
     }
@@ -53,7 +57,7 @@ struct Watch: Identifiable, Hashable {
         switch kind {
         case .pr: return draft ? T.text3 : T.green
         case .stuck, .load: return T.orange
-        case .retry, .schedule: return T.accent
+        case .retry, .lane, .schedule: return T.accent
         }
     }
 
@@ -67,6 +71,7 @@ struct Watch: Identifiable, Hashable {
         case .retry: return String(title.prefix(1)).lowercased() + String(title.dropFirst())
         case .stuck: return hung ? "command looks hung" : "turn looks stuck"
         case .load: return "heavy on a busy Mac"
+        case .lane: return waiting ? "waiting for a lane slot" : "running in the lane"
         case .schedule: return "scheduled: \(title)"
         }
     }
@@ -82,7 +87,7 @@ struct Watch: Identifiable, Hashable {
     /// "watching PR #482", "watching 2 PRs", "watching 2 PRs and 3 more".
     static func summary(_ all: [Watch]) -> String {
         if all.count == 1, let w = all.first { return w.phrase }
-        let names: [(Kind, String, String)] = [(.stuck, "stuck turn", "stuck turns"), (.load, "heavy session", "heavy sessions"), (.pr, "PR", "PRs"), (.retry, "retry", "retries"), (.schedule, "schedule", "schedules")]
+        let names: [(Kind, String, String)] = [(.stuck, "stuck turn", "stuck turns"), (.load, "heavy session", "heavy sessions"), (.pr, "PR", "PRs"), (.lane, "heavy command", "heavy commands"), (.retry, "retry", "retries"), (.schedule, "schedule", "schedules")]
         guard let (k, one, many) = names.first(where: { k, _, _ in all.contains { $0.kind == k } }) else { return "" }
         let n = all.filter { $0.kind == k }.count, rest = all.count - n
         return "watching \(n == 1 ? "1 \(one)" : "\(n) \(many)")" + (rest > 0 ? " and \(rest) more" : "")
@@ -189,6 +194,20 @@ extension Watch {
         )
     }
 
+    /// A heavy command in the lane (`v`: the feed's `lane`), running or waiting
+    /// for a slot; `ahead`, how many wait before it (nil while it runs).
+    static func lane(_ e: JSON, _ v: JSON, ahead: Int?) -> Watch {
+        let slots = v["slots"].int
+        return Watch(
+            kind: .lane, runId: e["task"].string, key: "lane|\(e["at"].double)|\(e["label"].string)",
+            title: e["label"].nonEmpty ?? "Heavy command",
+            status: ahead.map { $0 == 0 ? "Next for a slot" : "Waiting for a slot · \($0) ahead" } ?? "Running since \(Fmt.clock(e["at"].double / 1000))",
+            does: "Heavy commands from every session take turns in \(slots) \(slots == 1 ? "slot" : "slots") (Settings › General), one at a time while the Mac is strained",
+            extra: "\(v["run"].array.count) of \(slots) running · \(v["wait"].array.count) waiting",
+            waiting: ahead != nil
+        )
+    }
+
     /// A schedule that sends its prompt to the chat.
     static func schedule(_ s: Schedule) -> Watch {
         Watch(
@@ -207,7 +226,7 @@ extension Watch {
 extension AppModel {
     /// What Bridge watches for a chat, or for an orchestrator's scope (its
     /// project's chats, every project's for Default's, and its own): stuck
-    /// turns first, then heavy sessions, retries, PRs and schedules.
+    /// turns first, then heavy sessions, retries, PRs, heavy commands and schedules.
     func watches(_ runId: String) -> [Watch] {
         let orch = isOrchestratorRun(runId)
         let pid = orch ? projectOf(orchestrator: runId) : ""
@@ -222,6 +241,9 @@ extension AppModel {
         out += f["load"]["sessions"].array.filter { $0["heavy"].bool && covers($0["runId"].string) }.map { Watch.load($0, f["load"]) }
         out += f["retry"].array.filter { covers($0["runId"].string) }.map(Watch.retry)
         out += f["pr"].array.filter { covers($0["runId"].string) }.map { Watch.pr($0, lookedAt: looked, every: every, error: error) }
+        let lane = f["lane"]
+        out += lane["run"].array.filter { covers($0["task"].string) }.map { Watch.lane($0, lane, ahead: nil) }
+        out += lane["wait"].array.enumerated().filter { covers($0.element["task"].string) }.map { Watch.lane($0.element, lane, ahead: $0.offset) }
         out += ScheduleStore.shared.list.filter { $0.isChat && !$0.paused && $0.nextAt > 0 && covers($0.chat) }.map(Watch.schedule)
         return out
     }

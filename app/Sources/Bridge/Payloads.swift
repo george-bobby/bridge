@@ -124,6 +124,8 @@ struct Project: Identifiable, Hashable {
     var reports: Bool { j["reports"].isNull || j["reports"].bool }
     /// Its own failover switch, or nil when it follows Settings › Agents (server/failover.js).
     var failover: Bool? { j["failover"].isNull ? nil : j["failover"].bool }
+    /// Commands its sessions run only through `bridge lane` (server/lane.js): none until set.
+    var heavy: [String] { j["heavy"].array.map(\.string) }
     /// Its Linear team set to None: no tickets, no issue affordances on its sessions.
     var noLinear: Bool { j["linear"].string == "none" }
     var shortPath: String { path.hasPrefix(NSHomeDirectory()) ? "~" + path.dropFirst(NSHomeDirectory().count) : path }

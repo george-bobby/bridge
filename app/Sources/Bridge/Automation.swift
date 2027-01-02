@@ -33,6 +33,7 @@ struct ProjectSettingsSheet: View {
         ("Relay", "relay orchestrator outcomes approvals activity workers automation"),
         ("Send completion reports to orchestrator", "send completion reports to orchestrator relay tokens cost ready for review workers"),
         ("Automation", "automation auto merge review resolve rebase decide workers"),
+        ("Heavy commands", "heavy commands lane slots queue test gates builds load swap"),
     ]
 
     var body: some View {
@@ -97,6 +98,7 @@ struct ProjectAutomation: View {
                 agentRows(p)
                 identityRows(p)
                 mcpRows(p)
+                HeavyRow(project: p)
             }
             automation(p)
         }
@@ -231,6 +233,33 @@ struct ProjectAutomation: View {
         let cur = p.j["linear"].string
         if !cur.isEmpty && !out.contains(where: { $0.0 == cur }) { out.append((cur, cur)) }
         return out
+    }
+}
+
+/// The project's heavy commands (`heavy`, server/lane.js): its sessions run them only
+/// through `bridge lane`, a few at a time. Return or leaving the sheet saves.
+struct HeavyRow: View {
+    @Environment(AppModel.self) var model
+    let project: Project
+    @StateObject private var draft = Box<String?>(nil)
+
+    var saved: String { project.heavy.joined(separator: ", ") }
+
+    var body: some View {
+        SRow(title: "Heavy commands", detail: "Sessions run these only in the lane (Settings › General); a last * takes any arguments") {
+            SInput(placeholder: "npm test, ./scripts/gate.sh *", text: Binding(get: { draft.v ?? saved }, set: { draft.v = $0 }), mono: true)
+                .onSubmit(save)
+        }
+        .onDisappear(perform: save)
+    }
+
+    func save() {
+        guard let text = draft.v, text != saved else { return }
+        let list = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        Task {
+            await model.updateProject(project.id, ["heavy": list])
+            draft.v = nil
+        }
     }
 }
 
