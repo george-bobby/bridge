@@ -29,14 +29,14 @@ const gh = (args, extra = {}) =>
   );
 
 const BUCKET = { pass: "pass", skipping: "pass", fail: "fail", cancel: "fail", pending: "pending" };
-/** The PR's required checks (its branch protection's) by outcome, { pass, fail, pending }; null when it has none, or gh fails. */
+/** The PR's required checks (its branch protection's) by outcome, { pass, fail, pending }; null when it has none; { error } when gh fails. */
 async function required(url, extra = {}) {
   try {
     const out = { pass: 0, fail: 0, pending: 0 };
     for (const c of JSON.parse(await gh(["pr", "checks", url, "--required", "--json", "name,bucket"], extra))) out[BUCKET[c.bucket] || "pending"]++;
     return out.pass + out.fail + out.pending ? out : null;
-  } catch {
-    return null;
+  } catch (e) {
+    return /no required checks/i.test(e.message) ? null : { error: e.message };
   }
 }
 

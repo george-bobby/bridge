@@ -11,7 +11,7 @@
  * see it (a 404 when not). $FAKE_GH_STATE, a JSON file when it exists, gives a
  * listed PR its checks and reviews: { <url>: { head, checks, counts: { pass,
  * fail, pending }, reviews: [{ by, at, state }], required, optional: [{ name, bucket }] } }, and `fail: true` fails the feed's searches (offline).
- * `pr checks <url> [--required]` answers from its `required` (and `optional`) checks, exiting 8 while one is pending; with none it fails. `pr create` opens #99 in acme/web as that account.
+ * `pr checks <url> [--required]` answers from its `required` (and `optional`) checks, exiting 8 while one is pending; with none, or `checksDown`, it fails. `pr create` opens #99 in acme/web as that account.
  * No GH_TOKEN is the active account, alex. Every graphql, `pr list` and `pr create` call is appended to $FAKE_GH_LOG.
  */
 const ACCOUNTS = { alex: { id: 7, name: "Alex Rivera", email: "alex@example.com", token: "tok-alex" }, "alex-work": { id: 42, name: "", email: null, token: "tok-work" } };
@@ -108,6 +108,10 @@ if (has("auth", "status")) {
     live = JSON.parse(require("fs").readFileSync(process.env.FAKE_GH_STATE, "utf8"));
   } catch {}
   const s = live[a[2]] || {};
+  if (s.checksDown) {
+    process.stderr.write("HTTP 502: Bad Gateway\n");
+    process.exit(1);
+  }
   const list = a.includes("--required") ? s.required : s.required && [...s.required, ...(s.optional || [])];
   if (!list) {
     if (a.includes("--required")) process.stderr.write("no required checks reported on the 'x' branch\n");

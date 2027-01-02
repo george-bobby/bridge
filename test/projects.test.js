@@ -252,13 +252,30 @@ test("relay on: the worker hears the orchestrator merges, green checks on its re
   state({ head: "r3", checks: "FAILURE", counts: { pass: 1, fail: 2 }, required: [{ name: "lint", bucket: "pass" }, { name: "test", bucket: "fail" }], optional: [visual] });
   await refresh();
   await waitFor(async () => (await wakes()).length === 2, 10000, "the same head's required check's wake");
-  assert.match((await wakes())[1].text, /^\[harness\] PR #3: checks failed \(2 of 3\)\./);
+  // The required ones are read live, the counts from the feed as last read: either look may come first.
+  assert.match((await wakes())[1].text, /^\[harness\] PR #3: checks failed \([12] of 3\)\./);
+  await waitFor(idle(t.taskId), 15000, "its turn");
+  // One turning red as another turns green leaves the counts as they were: the required ones are asked again all the same.
+  const audit = { name: "test-pr / Audit", bucket: "pass" };
+  state({ head: "r4", checks: "FAILURE", counts: { pass: 3, fail: 1 }, required: [{ name: "lint", bucket: "pass" }, { name: "test", bucket: "pass" }], optional: [visual, audit] });
+  await refresh();
+  await waitFor(async () => (await told()).length === 3, 10000, "the new head's required checks passed");
+  const swapped = { head: "r4", checks: "FAILURE", counts: { pass: 3, fail: 1 }, required: [{ name: "lint", bucket: "pass" }, { name: "test", bucket: "fail" }], optional: [{ ...visual, bucket: "pass" }, audit] };
+  // gh failing to read them keeps what it last found, and asks again.
+  state({ ...swapped, checksDown: true });
+  await refresh();
+  await ticks(25);
+  assert.equal((await wakes()).length, 2, "a failed read wakes nobody");
+  state(swapped);
+  await refresh();
+  await waitFor(async () => (await wakes()).length === 3, 10000, "the required check's wake, the counts unchanged");
+  assert.match((await wakes())[2].text, /^\[harness\] PR #3: checks failed \(1 of 4\)\./);
   await waitFor(idle(t.taskId), 15000, "its turn");
   // And on a new head.
-  state({ head: "r4", checks: "FAILURE", counts: { pass: 1, fail: 2 }, required: [{ name: "lint", bucket: "pass" }, { name: "test", bucket: "fail" }], optional: [visual] });
+  state({ head: "r5", checks: "FAILURE", counts: { pass: 1, fail: 2 }, required: [{ name: "lint", bucket: "pass" }, { name: "test", bucket: "fail" }], optional: [visual] });
   await refresh();
-  await waitFor(async () => (await wakes()).length === 3, 10000, "the required check's wake");
-  assert.match((await wakes())[2].text, /^\[harness\] PR #3: checks failed \(2 of 3\)\./);
+  await waitFor(async () => (await wakes()).length === 4, 10000, "the required check's wake");
+  assert.match((await wakes())[3].text, /^\[harness\] PR #3: checks failed \(2 of 3\)\./);
   await waitFor(idle(t.taskId), 15000, "its turn");
 });
 

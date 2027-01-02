@@ -1047,7 +1047,7 @@ async function checkPrs() {
         const was = prior[norm(url)];
         const r = wake.look(pr, was);
         const failed = () => r.news.some((n) => n.startsWith("checks failed"));
-        if (failed() && !(was && was.optional && was.optional.at === tally(pr))) await rerunStarved(m, pr, was, r);
+        if (failed() && !recent(was && was.optional, pr)) await rerunStarved(m, pr, was, r);
         if (failed()) await notRequired(m, pr, was, r);
         seen[norm(url)] = r.seen;
         if (r.news.length) (merges && r.news.every((n) => n.startsWith("checks passed")) ? green : woke).push({ pr, news: r.news });
@@ -1101,29 +1101,34 @@ const tally = (pr) => {
   const c = pr.checkCounts || {};
   return `${pr.head}:${c.pass || 0}/${c.fail || 0}/${c.pending || 0}`;
 };
+// Counts can stand still while one check turns red and another green: the required ones are asked again after this anyway.
+const REQUIRED_EVERY = 10 * TICK;
+const recent = (o, pr, now = Date.now()) => !!o && o.at === tally(pr) && now - (o.t || 0) < REQUIRED_EVERY;
 
 /**
  * A PR whose failed checks are none of them required (branch protection's):
  * nothing its worker can fix, so no "checks failed" for it. The wake waits
  * on the required ones instead, what was seen of its checks kept meanwhile so
- * a later look asks again, once the counts move (`optional`, per head): passed
+ * a later look asks again, once the counts move or REQUIRED_EVERY has passed (`optional`, per head): passed
  * once they all pass (said once per head), failed if one fails, the same
  * head's too.
  */
 async function notRequired(m, pr, was, r) {
-  const held = r.seen.optional;
+  const last = r.seen.optional;
   let req = null;
-  if (!held || held.at !== tally(pr)) {
+  if (!recent(last, pr)) {
     const as = await accounts.ghEnv((projects.get(projectOf(m.id)) || {}).github).catch(() => ({}));
     req = await rerun.required(pr.url, as);
-    if (!req || req.fail) return void delete r.seen.optional;
+    // A read that failed keeps what the last one found, for the next look to ask again; with nothing found yet, it wakes as before.
+    if (req && req.error && last) req = null;
+    else if (!req || req.error || req.fail) return void delete r.seen.optional;
   }
   r.news = r.news.filter((n) => !n.startsWith("checks failed"));
   r.seen.final = (was && was.final) || "";
   if (!req) return;
   const passed = !req.pending;
-  r.seen.optional = { at: tally(pr), passed: passed || !!(held && held.passed) };
-  if (passed && !(held && held.passed) && !pr.draft) r.news.unshift(`checks passed (${req.pass} required; ${(pr.checkCounts || {}).fail || "some"} not required failed)`);
+  r.seen.optional = { at: tally(pr), t: Date.now(), passed: passed || !!(last && last.passed) };
+  if (passed && !(last && last.passed) && !pr.draft) r.news.unshift(`checks passed (${req.pass} required; ${(pr.checkCounts || {}).fail || "some"} not required failed)`);
 }
 
 /**
