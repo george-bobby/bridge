@@ -202,10 +202,12 @@ function outcome(taskId, name, info = {}) {
   // asks (answered or dismissed ones stay closed) and drops what it no longer does.
   const created = [];
   let todos = [];
-  // Relay on, a For-you bullet that is a PR's follow-through (CI, a re-run, a merge: tasks.delegated) is the
-  // orchestrator's: it goes as a note, never your to-do. Off, it's yours, as is anything only you can do.
-  if (on && parsed && parsed.yours.some(tasks.delegated)) {
-    info = { ...info, parsed: { ...parsed, yours: parsed.yours.filter((b) => !tasks.delegated(b)), notes: [...parsed.notes, ...parsed.yours.filter(tasks.delegated)] } };
+  // Relay on, only what only you can do (tasks.onlyYou: a sign-in, a token, an install…) stays your to-do. A PR's
+  // follow-through (tasks.delegated) goes as a note; the rest is `handed` to the orchestrator, which files a
+  // `todo` for what it can't do either. Off, every For-you bullet is yours.
+  if (on && parsed && parsed.yours.some((b) => !tasks.onlyYou(b))) {
+    const theirs = parsed.yours.filter((b) => !tasks.onlyYou(b));
+    info = { ...info, parsed: { ...parsed, yours: parsed.yours.filter(tasks.onlyYou), notes: [...parsed.notes, ...theirs.filter(tasks.delegated)], handed: theirs.filter((b) => !tasks.delegated(b)) } };
     parsed = info.parsed;
   }
   if (name === "report" && parsed) {
@@ -308,6 +310,7 @@ function relayText(taskId, name, { status, text, title, parsed, decisions, auto,
     if (parsed.questions.length) lines.push(`open questions: ${parsed.questions.length}`);
     if (parsed.actions.length) lines.push(`action requests: ${parsed.actions.length}`);
     if (parsed.yours.length) lines.push(`for ${env.slackUserName} to do: ${parsed.yours.length} (to-dos in the Inbox)`);
+    if ((parsed.handed || []).length) lines.push(`for ${env.slackUserName}, per the worker (yours to handle; \`todo\` only what only they can do):`, ...parsed.handed.map((n) => `- ${oneLine(n, 300)}`));
     // Its Notes are for you and the other workers: never in the Inbox, so they're here.
     if ((parsed.notes || []).length) lines.push("notes:", ...parsed.notes.map((n) => `- ${oneLine(n, 300)}`));
   }
@@ -316,9 +319,9 @@ function relayText(taskId, name, { status, text, title, parsed, decisions, auto,
   return lines.join("\n");
 }
 
-/** A report that's done for now and asks nothing: ready for review or a pushed follow-up, no question, action request or to-do. */
+/** A report that's done for now and asks nothing: ready for review or a pushed follow-up, no question, action request, to-do or For-you bullet handed over. */
 const routine = (name, parsed) =>
-  name === "report" && !!parsed && ["ready-for-review", "pushed-follow-up"].includes(parsed.status) && !parsed.questions.length && !parsed.actions.length && !(parsed.yours || []).length;
+  name === "report" && !!parsed && ["ready-for-review", "pushed-follow-up"].includes(parsed.status) && !parsed.questions.length && !parsed.actions.length && !(parsed.yours || []).length && !(parsed.handed || []).length;
 
 /** An outcome of a worker relay covers, as a turn in its project's orchestrator; true once it's sent. */
 function relayOutcome(taskId, name, info) {
@@ -332,8 +335,8 @@ function relayOutcome(taskId, name, info) {
   // hasn't had (one dropped is nothing to act on), and no new ask or to-do,
   // starts no turn: it rides with the orchestrator's next one instead (the
   // latest per task).
-  const facts = relayKey(name, { status: info.status, text: "", parsed: info.parsed && { ...info.parsed, questions: [], actions: [], yours: [], notes: [] } });
-  const notes = ((info.parsed && info.parsed.notes) || []).map((n) => crypto.createHash("sha1").update(n).digest("hex").slice(0, 12));
+  const facts = relayKey(name, { status: info.status, text: "", parsed: info.parsed && { ...info.parsed, questions: [], actions: [], yours: [], notes: [], handed: [] } });
+  const notes = [...((info.parsed && info.parsed.notes) || []), ...((info.parsed && info.parsed.handed) || [])].map((n) => crypto.createHash("sha1").update(n).digest("hex").slice(0, 12));
   const known = new Set(meta.lastRelayNotes || []);
   const quiet = name === "report" && meta.lastRelayFacts === facts && notes.every((n) => known.has(n)) && !(info.decisions || []).length && !(info.todos || []).length;
   tasks.writeMeta(taskId, { lastRelay: key, lastRelayFacts: facts, lastRelayNotes: notes });
@@ -368,7 +371,7 @@ function release(orch) {
 /** What a relay says, minus Inbox ids (new on every report even when the asks are the same). */
 function relayKey(name, { status, text, parsed }) {
   const p = parsed || { fields: {}, questions: [], actions: [], yours: [] };
-  const raw = [name, status, text, p.fields.pr || "", p.questions.join("\n"), p.actions.join("\n"), (p.yours || []).join("\n"), (p.notes || []).join("\n")].join("\u0001");
+  const raw = [name, status, text, p.fields.pr || "", p.questions.join("\n"), p.actions.join("\n"), (p.yours || []).join("\n"), (p.notes || []).join("\n"), ...((p.handed || []).length ? [p.handed.join("\n")] : [])].join("\u0001");
   return crypto.createHash("sha1").update(raw).digest("hex").slice(0, 16);
 }
 
