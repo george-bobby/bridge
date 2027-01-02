@@ -277,7 +277,7 @@ function checkPs(t) {
 const ENVFILE = /(^|\/)\.env(\.(?!example$|sample$|template$)[^/\s]+)?$/;
 
 function checkBash(cmd, policy, branchAt = NO_BRANCH) {
-  const c = String(cmd || "").replace(/\\\r?\n/g, " ");
+  const c = withoutBriefs(String(cmd || "")).replace(/\\\r?\n/g, " ");
 
   // Anything piping into kill, or killing whatever a substitution printed.
   if (/\bxargs\b[^;&|\n]*\bkill\b/.test(c)) return deny("xargs kill is a kill by pattern. Look up the PID, then kill that exact PID.");
@@ -293,7 +293,7 @@ function checkBash(cmd, policy, branchAt = NO_BRANCH) {
   const vars = {};
   let cdDir = "";
   const text = heredocText(c);
-  for (const seg of segments(withoutBriefs(c))) {
+  for (const seg of segments(c)) {
     // `P=http://localhost:4420/api/x; curl -X POST $P/y`: remember the value so
     // the curl is judged by where it really goes, not as "a URL in a variable".
     const a = /^(?:export\s+)?([A-Za-z_]\w*)=(?:"([^"]*)"|'([^']*)'|(\S*))$/.exec(seg);
@@ -440,20 +440,20 @@ function heredocText(c) {
 const BRIDGE_BIN = path.join(__dirname, "..", "bin", "bridge");
 
 /**
- * The command line without the bodies of quoted heredocs (`<<'X'`: nothing
- * expands) that go straight to bin/bridge on their own (`spawn --brief -`,
- * nothing after on the line): a brief is text, whatever commands it quotes.
+ * The command without its brief: the whole command one bin/bridge spawn
+ * (one segment, no comment) whose line ends in a quoted heredoc (`<<'X'`:
+ * nothing expands), its delimiter the command's last line. A brief is text,
+ * whatever commands it quotes; any other shape is checked whole. Read before
+ * backslash-newlines are joined: a quoted body joins none.
  */
 function withoutBriefs(c) {
   const lines = String(c).split("\n");
-  const out = [];
-  for (let i = 0; i < lines.length; i++) {
-    out.push(lines[i]);
-    const h = /<<(-?)\s*(['"])([A-Za-z_][\w.-]*)\2\s*$/.exec(lines[i]);
-    if (!h || path.resolve(tokens(lines[i].slice(0, h.index).split(/[;&|(]/).pop())[0] || "/") !== BRIDGE_BIN) continue;
-    while (i + 1 < lines.length && (h[1] ? lines[i + 1].trim() : lines[i + 1]) !== h[3]) i++;
-  }
-  return out.join("\n");
+  const t = tokens(lines[0]);
+  const h = /^<<(-?)(['"])([A-Za-z_][\w.-]*)\2$/.exec(t[t.length - 1] || "");
+  if (!h || t[1] !== "spawn" || path.resolve(t[0] || "/") !== BRIDGE_BIN || segments(lines[0]).length !== 1) return c;
+  if (t.slice(0, -1).some((a) => a.startsWith("#") || a.startsWith("<<"))) return c;
+  const end = lines.findIndex((l, k) => k > 0 && (h[1] ? l.replace(/^\t+/, "") : l) === h[3]);
+  return end > 0 && lines.slice(end + 1).every((l) => !l.trim()) ? lines[0] : c;
 }
 
 /** `$NAME`/`${NAME}` replaced from assignments seen earlier on the line; unknown ones stay. */
