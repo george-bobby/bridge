@@ -240,13 +240,25 @@ test("relay on: the worker hears the orchestrator merges, green checks on its re
   state({ head: "r3", checks: "FAILURE", counts: { pass: 2, fail: 1 }, required: [{ name: "lint", bucket: "pass" }, { name: "test", bucket: "pass" }], optional: [visual] });
   await refresh();
   await waitFor(async () => (await told()).length === 2, 10000, "the orchestrator told");
-  assert.match((await told())[1].text, /\nPR #3: checks passed \(2 required; 1 not required failed\), and its report is ready/);
+  assert.match((await told())[1].text, /\nPR #3: checks passed \(2 required; 1 not required failed\), and its report is ready: `merge` never merges red CI, so the merge is Alex's: say so\.$/);
+  await refresh();
+  await ticks(3);
+  assert.equal((await told()).length, 2, "said once");
   assert.equal((await wakes()).length, 1);
-  // A required one failing is the worker's again.
+  // A required one re-run on the same head and failing is the worker's again.
+  state({ head: "r3", checks: "FAILURE", counts: { pass: 1, fail: 1, pending: 1 }, required: [{ name: "lint", bucket: "pass" }, { name: "test", bucket: "pending" }], optional: [visual] });
+  await refresh();
+  await waitFor(() => (meta(t.taskId).prSeen[url].optional || {}).at === "r3:1/1/1", 10000, "the re-run seen pending");
+  state({ head: "r3", checks: "FAILURE", counts: { pass: 1, fail: 2 }, required: [{ name: "lint", bucket: "pass" }, { name: "test", bucket: "fail" }], optional: [visual] });
+  await refresh();
+  await waitFor(async () => (await wakes()).length === 2, 10000, "the same head's required check's wake");
+  assert.match((await wakes())[1].text, /^\[harness\] PR #3: checks failed \(2 of 3\)\./);
+  await waitFor(idle(t.taskId), 15000, "its turn");
+  // And on a new head.
   state({ head: "r4", checks: "FAILURE", counts: { pass: 1, fail: 2 }, required: [{ name: "lint", bucket: "pass" }, { name: "test", bucket: "fail" }], optional: [visual] });
   await refresh();
-  await waitFor(async () => (await wakes()).length === 2, 10000, "the required check's wake");
-  assert.match((await wakes())[1].text, /^\[harness\] PR #3: checks failed \(2 of 3\)\./);
+  await waitFor(async () => (await wakes()).length === 3, 10000, "the required check's wake");
+  assert.match((await wakes())[2].text, /^\[harness\] PR #3: checks failed \(2 of 3\)\./);
   await waitFor(idle(t.taskId), 15000, "its turn");
 });
 

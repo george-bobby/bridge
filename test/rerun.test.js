@@ -48,8 +48,8 @@ test("every failed check a job with no steps: re-run those jobs; a real failure 
   assert.deepEqual(reruns(), ["repos/acme/web/actions/jobs/1/rerun"]);
 
   fs.rmSync(LOG);
-  set({ checks: [{ name: "app", bucket: "cancel", link: link(1) }, { name: "lint", bucket: "fail", link: link(3) }], jobs: { 1: { steps: [], conclusion: "cancelled" }, 3: { steps: [{ name: "Set up job" }], conclusion: "failure" } } });
-  assert.equal(await rerun.retry(pr, undefined, {}, 1000), null, "a job that ran a step failed for real");
+  set({ checks: [{ name: "app", bucket: "cancel", link: link(1) }, { name: "lint", bucket: "fail", link: link(3) }], jobs: { 1: { steps: [], conclusion: "cancelled" }, 3: { steps: [{ name: "Set up job" }], conclusion: "cancelled" } } });
+  assert.equal(await rerun.retry(pr, undefined, {}, 1000), null, "a job that ran a step got a runner, cancelled or not");
   set({ checks: [{ name: "vercel", bucket: "fail", link: "https://vercel.com/acme/web/abc" }], jobs: {} });
   assert.equal(await rerun.retry(pr, undefined, {}, 1000), null, "not an Actions job");
   // Refused at once with no step (an environment's protection rules): a re-run is refused the same way.
