@@ -162,7 +162,9 @@ async function spawnTask({ repo, title, brief, branch, unique = false, base = ""
   run.opts = { ...own, ...pin, workdir: wt.worktree };
   const chosen = named || jobs.startMode(run, store.readConfig());
   if (chosen) run.opts.permissionMode = chosen;
-  store.appendMessage(run, { role: "user", text: message || text, ...(schedule ? { schedule } : {}) });
+  // A brief the orchestrator wrote shows as its message, not yours.
+  const by = projects.isOrchestrator(meta.spawnedBy) ? meta.spawnedBy : "";
+  store.appendMessage(run, { role: "user", text: message || text, ...(schedule ? { schedule } : {}), ...(by ? { by } : {}) });
   if (pinned.adaptive) store.appendMessage(run, { role: "event", phase: "agent", text: adaptive.event(pinned.adaptive) });
   store.saveRun(run);
 

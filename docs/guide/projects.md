@@ -31,6 +31,7 @@ Each project's orchestrator is a chat that runs the project's work. Tell it what
 
 - It answers quick questions itself (where something is, what a task did, what's waiting), reading the code when it needs to.
 - Bridge reminds the orchestrator to send code edits, tests and long jobs to a worker, even after a chat resumes. It should follow up with the worker already handling the task or start one you can track in Workers.
+- A worker it started can send it a short message, such as a question only the orchestrator can answer, capped at four an hour. That message, and a worker's report when relay is on, shows in the orchestrator's chat under the worker's name, which opens the worker's chat. Bridge's own notes show as Bridge, and your messages as yours.
 - It never posts to Slack or edits a ticket on its own initiative.
 - Asked to, it renames, stops or archives its chats, sets their status (Needs you, In Progress, In Review, Done, or back to Automatic), or pins and unpins them; the status and the pin are apart, so neither changes the other.
 - A question it has for you, or something only you can do, goes in your Inbox as well as its reply, so you can't miss it. Answering there sends your answer back to its chat.

@@ -953,7 +953,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       return true;
     };
     /** A message into this idle process, as a turn of its own: null when it can't take it. */
-    owner.deliver = ({ text, role = "user", label = "follow-up", schedule = "", config, parts = null, by = "" }) => {
+    owner.deliver = ({ text, role = "user", label = "follow-up", schedule = "", config, parts = null, by = "", from = "" }) => {
       if (!owner.canTake(config, text)) {
         // An adaptive turn picked another process: close this idle one now so
         // the queued message launches there, rather than waiting on its linger.
@@ -967,7 +967,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       flush();
       const run = current();
       const { opts, choice } = turnOpts(run, config, text);
-      const userMsg = store.appendMessage(run, store.promptMessage({ role, text, parts, schedule, by }));
+      const userMsg = store.appendMessage(run, store.promptMessage({ role, text, parts, schedule, by, from }));
       if (choice) store.appendMessage(run, { role: "event", phase: "agent", text: adaptive.event(choice) });
       const reply = newReply(run, label);
       const rule = modeLine(run, opts);

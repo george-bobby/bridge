@@ -94,8 +94,8 @@ test("a harness note queued with your message is stored as its own part; the age
   assert.deepEqual(store.promptMessage({ role: "user", text: "alone", schedule: "s1" }), { role: "user", text: "alone", schedule: "s1" });
 });
 
-test("an orchestrator replaces or withdraws only its own queued follow-up, logged; a long one sent on stdin arrives intact", async () => {
-  const t = await spawnTask("corrections", "stub:wait=30\nstub:report=ready-for-review");
+test("an orchestrator lists a worker's queue (ping), and edits, withdraws, steers or sends now only its own queued follow-ups, logged; a long one sent on stdin arrives intact", async () => {
+  const t = await spawnTask("corrections", "stub:wait=300\nstub:report=ready-for-review");
   const orch = (await api("POST", `/api/projects/${(await api("GET", "/api/projects")).projects.find((p) => p.path === REPO).id}/orchestrator`, {})).runId;
   const as = (args, input) => {
     const r = spawnSync(process.execPath, [path.join(ROOT, "bin", "bridge"), ...args], { env: { ...ENV, BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, input, encoding: "utf8" });
@@ -104,40 +104,65 @@ test("an orchestrator replaces or withdraws only its own queued follow-up, logge
   await waitFor(running(t.taskId), 5000, "running");
   const mine = await api("POST", `/api/runs/${t.taskId}/followup`, { text: "yours alone", mode: "queue" });
   const idOf = (r) => /id (\w+)/.exec(r.out)[1];
-  const typo = idOf(as(["followup", t.taskId, "--queue", "use the old store"]));
+  const queued = as(["followup", t.taskId, "--queue", "use the old store"]);
+  assert.match(queued.out, new RegExp(`\`queue ${t.taskId} steer\\|now\\|edit\\|withdraw \\w+\` until then`), "it says how to fix it");
+  const typo = idOf(queued);
   const test = idOf(as(["followup", t.taskId, "--queue", "just a test"]));
+  const early = idOf(as(["followup", t.taskId, "--queue", "mind the tests"]));
   const long = `Read all of this. ${"0123456789".repeat(500)} The end.`;
   const sent = as(["followup", t.taskId, "--queue", "-"], long);
   assert.equal(sent.code, 0, sent.err);
-  let r = as(["followup", t.taskId, "--replace", typo, "-"], "use the new store");
+  // ping lists the queue with ids and who sent each, and says the turn is moving.
+  const ping = as(["ping", t.taskId]);
+  assert.equal(ping.code, 0, ping.err);
+  assert.match(ping.out, /LIVE, in a turn .* · last event \d+s ago · Bash( \(.*\))? open \d+s · not stuck/);
+  assert.match(ping.out, new RegExp(`\n  ${mine.id}  Alex  queue  \\d+s  yours alone\n  ${typo}  you  queue`));
+  let r = as(["queue", t.taskId, "edit", typo, "-"], "use the new store");
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /^replaced: /);
+  assert.match(r.out, /^edited: /);
   // Arguments that would turn a correction into a plain send, or an empty answer into an approval, stop before anything goes.
   for (const [args, input, why] of [
     [["followup", t.taskId, "fallback", "--file"], undefined, /--file needs a path/],
-    [["followup", t.taskId, "--replace", "", "corrected"], undefined, /usage|followup <id>/],
-    [["followup", t.taskId, "--withdraw", ""], undefined, /usage|followup <id>/],
+    [["queue", t.taskId, "edit", typo], undefined, /no message/],
+    [["queue", t.taskId, "withdraw"], undefined, /usage|queue <id>/],
+    [["queue", t.taskId, "drop", typo], undefined, /usage|queue <id>/],
     [["decide", "d-none", "-"], "", /no answer given/],
   ]) {
     const bad = as(args, input);
     assert.equal(bad.code, 1, args.join(" "));
     assert.match(bad.err, why, args.join(" "));
   }
-  r = as(["followup", t.taskId, "--withdraw", test]);
+  assert.match(cliAs({}, "queue", t.taskId, "withdraw", typo).err, /the orchestrator's/, "the user changes a queue in the app");
+  r = as(["queue", t.taskId, "withdraw", test]);
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /^withdrawn: /);
-  r = as(["followup", t.taskId, "--withdraw", mine.id]);
-  assert.equal(r.code, 3, "refused: not its own");
-  assert.match(r.err, /^bridge: nothing was withdrawn: no follow-up \w+ of yours is queued/);
+  // Yours are yours: it can't withdraw, edit, steer or send one.
+  for (const op of ["withdraw", "edit", "steer", "now"]) {
+    r = as(["queue", t.taskId, op, mine.id, ...(op === "edit" ? ["changed"] : [])]);
+    assert.equal(r.code, 3, `${op}: refused, not its own`);
+    assert.match(r.err, /no follow-up \w+ of yours is queued/, op);
+  }
   assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { withdraw: typo })).status, 409, "the app edits the queue, not this");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { promote: typo, mode: "steer" })).status, 409, "nor sends it on");
+  // Steered into the running turn: out of the queue, read at its next step, still the orchestrator's.
+  r = as(["queue", t.taskId, "steer", early]);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /^steered: /);
+  const steer = await waitFor(async () => ((await replies(t.taskId))[0].steps || []).find((s) => s.kind === "steer"), 5000, "the steer");
+  assert.deepEqual([steer.text, !!steer.by], ["mind the tests", true]);
   assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => q.text), ["yours alone", "use the new store", long]);
+  // Sent now: the turn stops and its queue goes next, this first.
+  r = as(["queue", t.taskId, "now", typo]);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /^sent now: /);
   release(t.taskId);
   await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").length > 1, 30000, "delivered");
   await waitFor(idle(t.taskId), 15000, "idle");
   const prompt = stubLines(t.taskId).filter((l) => l.prompt != null).pop().prompt;
-  assert.equal(prompt, `[from Alex]\nyours alone\n\n---\n\n[from the orchestrator]\nuse the new store\n\n---\n\n[from the orchestrator]\n${long}`);
+  assert.equal(prompt, `[from the orchestrator]\nuse the new store\n\n---\n\n[from Alex]\nyours alone\n\n---\n\n[from the orchestrator]\n${long}`);
   const said = eventsOf(t.taskId).filter((e) => /^followup-/.test(e.name)).map((e) => e.name);
-  assert.deepEqual(said, ["followup-replaced", "followup-withdrawn"]);
+  assert.deepEqual(said, ["followup-replaced", "followup-withdrawn", "followup-promoted", "followup-promoted"]);
+  assert.match(as(["ping", t.taskId]).out, /idle: no turn running/);
 });
 
 test("steers sent close together reach the turn as one, in order, each saying who sent it; ⌘↩ stays queued however long the turn runs", async () => {

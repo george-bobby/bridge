@@ -43,6 +43,7 @@ const restart = require("./restart");
 const pages = require("./pages");
 const artifacts = require("./artifacts");
 const whatStarted = require("./started");
+const stuck = require("./stuck");
 const plan = require("./plan");
 const { json } = require("./text");
 
@@ -313,10 +314,10 @@ async function handle(req, res) {
   // session may use, only an orchestrator's id changes anything, so the app's
   // messages pay for the lookup only while an orchestrator's turn runs; but a
   // decision (yours alone when an orchestrator asked it), a cleanup (whose
-  // `force` is the app's) and a new worker (its `spawnedBy`) always say which
-  // session sent them.
+  // `force` is the app's), a new worker (its `spawnedBy`) and a worker's word
+  // to its orchestrator (`tell`: whose it is) always say which session sent them.
   const open = !policy.sessionRefusal(p, "task");
-  const attributed = /^\/api\/(decisions\/[^/]+|tasks\/[^/]+\/cleanup|tasks|runs)$/.test(p);
+  const attributed = /^\/api\/(decisions\/[^/]+|tasks\/[^/]+\/cleanup|tasks|runs|tell)$/.test(p);
   if (req.method !== "GET" && req.method !== "HEAD" && (!open || attributed || jobs.runningIds().some(projects.isOrchestrator))) {
     req.session = await caller.of(req, jobs.sessionPids());
     const why = req.session && policy.sessionRefusal(p, projects.isOrchestrator(req.session) ? "orchestrator" : "task");
@@ -986,6 +987,27 @@ async function handle(req, res) {
     return sendJson(res, 200, { ok: true, ...out, markdown: whatStarted.markdown(out) });
   }
 
+  // --- whether a chat's turn is moving, and what waits behind it (`bridge ping`): a read, no turn ---
+  const pingMatch = req.method === "GET" && p.match(/^\/api\/runs\/([^/]+)\/ping$/);
+  if (pingMatch) {
+    const id = store.safeId(decodeURIComponent(pingMatch[1]));
+    if (!id || !store.runSummary(id)) return sendJson(res, 404, { ok: false, error: "no such chat" });
+    const shells = whatStarted.list(id, { isRunning: jobs.isRunning }).tasks.filter((t) => t.status === "running").map(({ id: tid, type, what, startedAt }) => ({ id: tid, type, what, startedAt }));
+    return sendJson(res, 200, { ok: true, turn: jobs.turns().find((t) => t.runId === id) || null, stuck: stuck.get(id), shells, queue: jobs.queueOf(id), notes: jobs.pendingCount(id) - jobs.queueOf(id).length, title: harness.titleOf(id), user: env.slackUserName });
+  }
+
+  // --- a worker's word to its project's orchestrator (`bridge tell`): from the session it's traced to ---
+  if (req.method === "POST" && p === "/api/tell") {
+    try {
+      const body = await jsonBody(req);
+      // Traced, a session is who it is; untraced (the app, a test) may name the worker.
+      const from = req.session || store.safeId(String(body.from || "")) || "";
+      return sendJson(res, 200, { ok: true, ...harness.tell(from, String(body.text || ""), { now: !!body.now }) });
+    } catch (e) {
+      return fail(res, e.status || 400, e);
+    }
+  }
+
   // --- a chat's subagents and background tasks ------------------------------
   // The output file is only ever the one Claude named for that task.
   const taskMatch = p.match(/^\/api\/runs\/([^/]+)\/tasks\/([A-Za-z0-9_-]{1,80})\/(output|stop)$/);
@@ -1142,17 +1164,19 @@ async function handle(req, res) {
 
     if (req.method === "POST" && verb === "followup") {
       try {
+        // A worker's word goes to its orchestrator alone (`bridge tell`, capped): never as yours into any chat.
+        if (req.session && !projects.isOrchestrator(req.session)) return sendJson(res, 403, { ok: false, error: "a worker messages only its orchestrator: bridge tell" });
         const body = await jsonBody(req);
         const why = outOfScope(body);
         if (why) return sendJson(res, 403, { ok: false, error: why });
         // A replacement's text comes as `replacement`, never `text`: a server without corrections refuses it as empty rather than sending it as new.
-        const fix = { replace: String(body.replace || ""), withdraw: String(body.withdraw || "") };
+        const fix = { replace: String(body.replace || ""), withdraw: String(body.withdraw || ""), promote: String(body.promote || "") };
         const text = String((fix.replace ? body.replacement : body.text) || "").trim();
-        if (!text && !fix.withdraw) throw new Error("empty follow-up");
+        if (!text && !fix.withdraw && !fix.promote) throw new Error("empty follow-up");
         if (text.length > 20000) throw new Error("follow-up too long");
         // The composer sends what it is showing along with the message, so the
         // job can never run under options you changed but that hadn't landed.
-        if (!fix.replace && !fix.withdraw) applyOpts(id, body.opts);
+        if (!fix.replace && !fix.withdraw && !fix.promote) applyOpts(id, body.opts);
         sendJson(res, 200, { ok: true, ...(await harness.followup(id, text, { mode: String(body.mode || ""), by: byOf(body, req), ...fix })) });
       } catch (e) {
         fail(res, 409, e);

@@ -17,7 +17,12 @@
  *   bridge started [<id>] [--json]            what a chat (yours by default) started: its subagents and background commands, the workers it spawned, and their state
  *   bridge followup <id> "<message>" [--queue|--interrupt]   mid-turn, steered in at its next step (Cursor: queued); --queue: after the turn, with all else queued;
  *                                            --interrupt: stop the running turn (its work stays) and send this as the next one
- *   bridge followup <id> --replace <qid> "<message>" | --withdraw <qid>   (orchestrator only) fix your own queued one before it goes
+ *   bridge ping <id>                          is its turn moving (last event, the tool open and for how long, shells running, stuck), and
+ *                                            what's queued there with ids; a read: it costs the chat nothing
+ *   bridge queue <id> steer|now|edit|withdraw <qid> ["<message>"|-]   (orchestrator only) one you queued: steer it into the running
+ *                                            turn, send it now (stopping the turn), fix it, or take it back; ids from followup and ping
+ *   bridge tell "<message>"|- [--now]         (workers only) a short message to your orchestrator, read with its next turn; --now wakes it.
+ *                                            4 an hour, 2 of them waking it; the rest goes in your report
  *   bridge relaunch <id> [--note "<text>"|--file <f>]   resume a lost worker; a stuck one (Inbox › Stuck) has its turn stopped first
  *   bridge plan [show] | plan set "<item>" "<item>" … | plan add "<item>" | plan start|done|skip <n> | plan clear
  *                                            your chat's task list (shown over its composer; your to-do tool feeds it too): one item per ask
@@ -88,7 +93,7 @@ function die(msg, code = 1) {
 }
 
 /** Flags that never take a value: `--queue "<message>"` keeps its message. */
-const BARE = new Set(["queue", "interrupt", "force", "json", "all", "no-start", "delete-worktree"]);
+const BARE = new Set(["queue", "interrupt", "now", "force", "json", "all", "no-start", "delete-worktree"]);
 
 /** --flag value / --flag=value / bare flags; positionals stay in order. */
 function parse(argv) {
@@ -131,6 +136,34 @@ function printTask(t) {
   if (extra) console.log(`    ${extra}`);
   if (t.tldr) console.log(`    ${t.tldr.replace(/\s+/g, " ").slice(0, 200)}`);
   for (const n of t.notes || []) console.log(`    ! ${n}`);
+}
+
+/** `bridge ping`: whether a chat's turn is moving, then its queue with ids and who queued each (`you`: this orchestrator). */
+function pulseLines(id, p, { me = BY, user = "the user" } = {}) {
+  const since = (ms) => ago(Math.floor(ms / 1000));
+  const head = [`${id}  ${p.title || ""}`.trim()];
+  const t = p.turn;
+  if (!t) head.push("idle: no turn running");
+  else {
+    const bits = [t.idle ? "LIVE, only waiting on its background work" : `LIVE, in a turn ${since(t.startedAt)}`, `last event ${since(t.lastEventAt)} ago`];
+    const detail = t.last && String(t.last.detail || "").replace(/\s+/g, " ").trim();
+    const tool = t.last ? `${t.last.name}${detail ? ` (${detail.length > 60 ? `${detail.slice(0, 59)}…` : detail})` : ""}` : "";
+    if (t.calls && tool) bits.push(`${tool} open ${since(t.toolAt)}`);
+    else if (tool) bits.push(`last tool ${tool}`);
+    if (t.awaiting) bits.push("waiting on an answer in the app");
+    if (t.stopping) bits.push("being stopped");
+    bits.push(p.stuck ? `STUCK: ${p.stuck.text}` : "not stuck");
+    head.push(bits.join(" · "));
+  }
+  const lines = [head.join("  ")];
+  if ((p.shells || []).length) lines.push(`  running: ${p.shells.map((s) => `${s.what || s.type} (${since(s.startedAt)})`).join("; ")}`);
+  const q = p.queue || [];
+  if (q.length || p.notes > 0) lines.push(`queued (${q.length}${p.notes > 0 ? ` + ${p.notes} of Bridge's` : ""}), all going together as its next turn:`);
+  for (const m of q) {
+    const who = m.by ? (m.by === me ? "you" : "another orchestrator") : user;
+    lines.push(`  ${m.id}  ${who}  ${m.mode || "queue"}  ${since(m.at)}  ${String(m.text || "").replace(/\s+/g, " ").slice(0, 120)}`);
+  }
+  return lines;
 }
 
 function printDecisions(list) {
@@ -276,24 +309,13 @@ async function main() {
       return console.log(out.markdown);
     }
     case "followup": {
-      const usage = 'followup <id> "<message>"|-|--file <f> [--queue|--interrupt] [--replace <qid>] | followup <id> --withdraw <qid>';
+      const usage = 'followup <id> "<message>"|-|--file <f> [--queue|--interrupt]';
+      if (process.env.BRIDGE_TASK_ID && !BY) die('followup is the orchestrator\'s: a worker messages its orchestrator with tell "<message>"');
       if (!pos[0]) die(usage);
       const at = `/api/runs/${encodeURIComponent(pos[0])}/followup`;
       const lost = "nothing was sent: ";
-      if (flags.withdraw !== undefined) {
-        if (typeof flags.withdraw !== "string" || !flags.withdraw) die(usage);
-        await call("POST", at, { withdraw: flags.withdraw, by: BY }, { lost: "nothing was withdrawn: " });
-        return console.log(`withdrawn: ${flags.withdraw} won't be sent`);
-      }
       const msg = text(pos.slice(1), flags);
       if (!msg) die(`${lost}no message. ${usage}`);
-      if (flags.replace !== undefined) {
-        if (typeof flags.replace !== "string" || !flags.replace) die(usage);
-        // As `replacement`: a server without corrections refuses it (no text) rather than sending it as new.
-        const out = await call("POST", at, { replace: flags.replace, replacement: msg, by: BY }, { lost: "nothing was replaced: " });
-        if (!out.replaced) die("the dashboard didn't replace it: restart Bridge's server (npm restart) and try again");
-        return console.log(`replaced: ${out.replaced} now says the new text (${msg.length} characters)`);
-      }
       if (flags.queue && flags.interrupt) die(`--queue or --interrupt, not both. ${usage}`);
       const out = await call("POST", at, { text: msg, mode: flags.queue ? "queue" : flags.interrupt ? "interrupt" : "steer", by: BY }, { lost });
       if (out.compacted || out.cleared) return console.log(out.cleared ? "cleared: no turn started" : out.native ? "compacting: a turn started" : "compacted: the next turn starts a fresh session from a summary; no turn started");
@@ -301,8 +323,44 @@ async function main() {
       if (out.interrupted) return console.log(`interrupted: its turn stops, keeping what it did, and this goes next (${msg.length} characters)`);
       const n = out.position > 1 ? `, ${out.position} in line` : "";
       const why = out.why ? `; not steered: ${out.why}` : "";
-      console.log(out.held ? `queued (id ${out.id}): delivered once Bridge's server has restarted` : out.queued ? `queued (id ${out.id}${n}${why}): goes with the worker's next turn${BY ? `; --replace ${out.id} or --withdraw ${out.id} until then` : ""}` : `sent (${msg.length} characters): a turn started now`);
+      console.log(out.held ? `queued (id ${out.id}): delivered once Bridge's server has restarted` : out.queued ? `queued (id ${out.id}${n}${why}): goes with the worker's next turn${BY ? `; \`queue ${pos[0]} steer|now|edit|withdraw ${out.id}\` until then` : ""}` : `sent (${msg.length} characters): a turn started now`);
       return;
+    }
+    case "ping": {
+      if (!pos[0]) die("ping <id>");
+      const out = await call("GET", `/api/runs/${encodeURIComponent(pos[0])}/ping`);
+      if (flags.json) return console.log(JSON.stringify(out, null, 2));
+      return console.log(pulseLines(pos[0], out, { user: out.user || "the user" }).join("\n"));
+    }
+    case "queue": {
+      const usage = 'queue <id> steer|now|edit|withdraw <qid> ["<message>"|-]   (see `ping <id>` for what is queued)';
+      if (!BY) die("queue is the orchestrator's: the user changes a chat's queue in the app");
+      const [id, op, qid] = pos;
+      if (!id || !["steer", "now", "edit", "withdraw"].includes(op) || !qid) die(usage);
+      const at = `/api/runs/${encodeURIComponent(id)}/followup`;
+      if (op === "withdraw") {
+        await call("POST", at, { withdraw: qid, by: BY }, { lost: "nothing was withdrawn: " });
+        return console.log(`withdrawn: ${qid} won't be sent`);
+      }
+      if (op === "edit") {
+        const msg = text(pos.slice(3), flags);
+        if (!msg) die(`nothing was changed: no message. ${usage}`);
+        // As `replacement`: a server without corrections refuses it (no text) rather than sending it as new.
+        const out = await call("POST", at, { replace: qid, replacement: msg, by: BY }, { lost: "nothing was replaced: " });
+        return console.log(`edited: ${out.replaced} now says the new text (${msg.length} characters)`);
+      }
+      const out = await call("POST", at, { promote: qid, mode: op === "now" ? "interrupt" : "steer", by: BY }, { lost: "nothing was sent: " });
+      if (out.steered) return console.log(`steered: ${qid} is read at the worker's next step, in the turn it's running`);
+      if (out.interrupted) return console.log(`sent now: its turn stops, keeping what it did, and ${qid} goes next`);
+      return console.log(out.queued ? `${qid} stays first in line: the worker's turn is ending` : `sent: ${qid} started a turn now`);
+    }
+    case "tell": {
+      if (process.env.BRIDGE_ROLE === "orchestrator") die("tell is a worker's: message a worker with followup");
+      const msg = text(pos, flags);
+      if (!msg) die('tell "<message>"|-|--file <f> [--now]');
+      const out = await call("POST", "/api/tell", { text: msg, now: !!flags.now, from: process.env.BRIDGE_TASK_ID || "" }, { lost: "nothing was sent: " });
+      const how = out.woke ? "it reads it now, in a turn of its own" : out.capped ? "it reads it with its next turn (you've woken it twice this hour already)" : "it reads it with its next turn";
+      return console.log(`told the orchestrator: ${how}. Don't wait for a reply; ${out.left} more this hour`);
     }
     case "relaunch": {
       if (!pos[0]) die("relaunch <id>");

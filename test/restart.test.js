@@ -186,6 +186,11 @@ test("forced, the restart cuts every turn off and each chat picks up after it, r
   }, 10000, "its turn done, its command running");
   // Read only at the wait's end, which the restart comes before; and one queued behind the orchestrator's turn.
   assert.equal((await api("POST", `/api/runs/${worker.taskId}/followup`, { text: "mind the edge case", mode: "steer" })).steered, true);
+  const steersIn = async (id) => (await runOf(id)).messages.filter((x) => x.role === "assistant").flatMap((m) => m.steps || []).filter((s) => s.kind === "steer").length;
+  await waitFor(async () => (await steersIn(worker.taskId)) === 1, 5000, "your steer sent");
+  // The orchestrator's, a steer of its own: still the orchestrator's after the restart.
+  assert.equal((await api("POST", `/api/runs/${worker.taskId}/followup`, { text: "rebase first", mode: "steer", by: orch })).steered, true);
+  await waitFor(async () => (await steersIn(worker.taskId)) === 2, 5000, "the orchestrator's steer sent");
   assert.equal((await api("POST", `/api/runs/${orch}/followup`, { text: "after the restart", mode: "queue" })).queued, true);
 
   const { plan } = await api("POST", "/api/restart", {});
@@ -212,7 +217,7 @@ test("forced, the restart cuts every turn off and each chat picks up after it, r
   // One turn each, in its own session: the note first, then the unread steer or what was queued.
   const [w] = await prompts(worker.taskId);
   assert.match(w, /^\[harness\] Bridge's server restarted \(it's done: don't restart it again\) and stopped your last turn partway/);
-  assert.match(w, /---\n\n\[from Alex\]\nmind the edge case$/);
+  assert.match(w, /---\n\n\[from Alex\]\nmind the edge case\n\n---\n\n\[from the orchestrator\]\nrebase first$/);
   const o = (await prompts(orch))[0];
   assert.match(o, /\n\[harness\] Bridge's server restarted/, "behind what Bridge tells an orchestrator every turn");
   assert.match(o, /---\n\n\[from Alex\]\nafter the restart$/);

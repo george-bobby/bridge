@@ -340,7 +340,7 @@ test("relay on: the orchestrator gets the outcome, the tab shows it handled by r
   assert.equal(r.status, 0, r.stderr);
   await waitFor(idle(id), 15000, "the resumed turn to end");
   const last = (await messages(id)).filter((m) => m.role === "harness").pop().text;
-  assert.match(last, /so the orchestrator stopped it\. Pick up where you left off: .*definition of done\. Carry on from the checks\.$/);
+  assert.match(last, /so the orchestrator stopped it\. Pick up where you left off: .*definition of done\. The orchestrator's note: Carry on from the checks\.$/, "its note said as its own, not Bridge's");
   const relayed = events(id).filter((e) => e.name === "relay").map((e) => e.text);
   assert.deepEqual(relayed, ["the orchestrator stopped a stuck turn and resumed it"]);
   await api("POST", `/api/runs/${busy}/stop`, {});

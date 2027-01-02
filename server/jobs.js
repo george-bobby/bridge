@@ -485,20 +485,23 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
  * message and the running turn, so its next run can tell this one still goes.
  * `by`: the orchestrator that sent it, kept on the queued item so it can
  * replace or withdraw its own (editQueued) and the turn says who it's from.
+ * `from`: the worker whose words it carries (its report, `bridge tell`), which
+ * the orchestrator's chat shows it under. `mode`: how it was sent, when not
+ * plain queued (a steer that had to wait).
  */
-function startFollowup(runId, text, { config, label = "follow-up", role = "user", queue = false, schedule = "", by = "", parts = null, key = "", routine = false }) {
+function startFollowup(runId, text, { config, label = "follow-up", role = "user", queue = false, schedule = "", by = "", from = "", mode = "", parts = null, key = "", routine = false }) {
   if (!queue) retrying.delete(runId);
   const job = running.get(runId);
   const wait = waits(runId, config);
   if (job && job.deliver && !wait && !retrying.has(runId) && !(queue && pending.has(runId))) {
-    const reply = job.deliver({ text, role, label, schedule, config, parts, by });
+    const reply = job.deliver({ text, role, label, schedule, config, parts, by, from });
     if (reply) return reply;
   }
   if (wait || running.has(runId) || reserved.has(runId) || retrying.has(runId) || (queue && pending.has(runId))) {
     if (!queue && !wait) throw new Error("a job is already running in this chat");
     // A newer message with the same key (a worker's OUTCOME) takes the place of the one still waiting; notes riding along stay.
     const q = (pending.get(runId) || []).filter((m) => !(key && m.key === key && !m.quiet));
-    const item = { id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now(), ...(schedule ? { schedule } : {}), ...(by ? { by } : {}), ...(key ? { key } : {}), ...(routine ? { routine } : {}), ...(parts ? { parts } : {}) };
+    const item = { id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now(), ...(schedule ? { schedule } : {}), ...(by ? { by } : {}), ...(from ? { from } : {}), ...(mode ? { mode } : {}), ...(key ? { key } : {}), ...(routine ? { routine } : {}), ...(parts ? { parts } : {}) };
     if (label === "retry") q.unshift(item);
     else q.push(item);
     pending.set(runId, q);
@@ -513,7 +516,7 @@ function startFollowup(runId, text, { config, label = "follow-up", role = "user"
   if (!run) throw new Error("unknown run");
   ready(run);
 
-  const userMsg = store.appendMessage(run, store.promptMessage({ role, text, parts, schedule, by }));
+  const userMsg = store.appendMessage(run, store.promptMessage({ role, text, parts, schedule, by, from }));
   bus.broadcast("message", { runId, message: userMsg });
 
   // The mode can change between turns of the same chat, and a resumed session
@@ -628,8 +631,8 @@ function takePending(runId) {
   if (!q.length) pending.delete(runId);
   queueChanged(runId);
   const lead = all.find((m) => m.role === "user") || all[0];
-  const parts = all.length > 1 ? all.map(({ role, text, by }) => ({ role, text, ...(by ? { by } : {}) })) : all[0].parts || null;
-  return { text: together(all), label: lead.label, role: lead.role, schedule: all[0].schedule || "", items: all, parts, by: (all.length === 1 && all[0].by) || "" };
+  const parts = all.length > 1 ? all.map(({ role, text, by, from }) => ({ role, text, ...(by ? { by } : {}), ...(from ? { from } : {}) })) : all[0].parts || null;
+  return { text: together(all), label: lead.label, role: lead.role, schedule: all[0].schedule || "", items: all, parts, by: (all.length === 1 && all[0].by) || "", from: (all.length === 1 && all[0].from) || "" };
 }
 
 /** Several messages as one: in order, joined by `---`, each saying who sent it; one alone as it is.
@@ -640,7 +643,7 @@ function takeOne(runId, at) {
   const q = pending.get(runId);
   const [m] = q.splice(at, 1);
   queueChanged(runId);
-  return { text: m.text, label: m.label, role: m.role, schedule: m.schedule || "", items: [m], parts: m.parts || null, by: m.by || "" };
+  return { text: m.text, label: m.label, role: m.role, schedule: m.schedule || "", items: [m], parts: m.parts || null, by: m.by || "", from: m.from || "" };
 }
 
 /**
@@ -666,7 +669,7 @@ function drain(runId, config = store.readConfig()) {
   const next = takePending(runId);
   if (!next) return false;
   try {
-    startFollowup(runId, next.text, { config, role: next.role, label: next.label, schedule: next.schedule, parts: next.parts, by: next.by });
+    startFollowup(runId, next.text, { config, role: next.role, label: next.label, schedule: next.schedule, parts: next.parts, by: next.by, from: next.from });
     return true;
   } catch (e) {
     tasks.appendEvent({ taskId: runId, name: "followup-failed", text: e.message });
@@ -685,9 +688,9 @@ function drain(runId, config = store.readConfig()) {
  * nothing new, server/harness.js): it waits in the queue, in place of an older
  * one with the same `key`, and goes with whatever opens the next turn.
  */
-function ride(runId, text, key) {
+function ride(runId, text, key, { from = "" } = {}) {
   const q = (pending.get(runId) || []).filter((m) => !(m.quiet && m.key === key));
-  q.push({ id: crypto.randomUUID().slice(0, 8), text, label: "relay", role: "relay", at: Date.now(), quiet: true, key });
+  q.push({ id: crypto.randomUUID().slice(0, 8), text, label: "relay", role: "relay", at: Date.now(), quiet: true, key, ...(from ? { from } : {}) });
   pending.set(runId, q);
   queueChanged(runId);
 }
@@ -708,7 +711,7 @@ const scheduleBusy = (runId, id) => (running.get(runId) || {}).schedule === id |
 
 /** What you and its orchestrator queued in a chat, for the strip over its
  *  composer. The harness's own relays wait in the same line but aren't yours to edit. */
-const queueOf = (runId) => (pending.get(runId) || []).filter((m) => m.role === "user").map(({ id, text, at, by }) => ({ id, text, at, ...(by ? { from: "orchestrator" } : {}) }));
+const queueOf = (runId) => (pending.get(runId) || []).filter((m) => m.role === "user").map(({ id, text, at, by, mode }) => ({ id, text, at, ...(by ? { from: "orchestrator", by } : {}), ...(mode ? { mode } : {}) }));
 const queueChanged = (runId) => {
   saveHeld();
   bus.broadcast("queue", { runId, queue: queueOf(runId) });
@@ -763,11 +766,11 @@ function reorderQueued(runId, ids) {
 }
 
 /** Steer a message you queued into the running turn now (the strip's Steer): out of the queue, read at the turn's next step.
- *  `turn`: the reply the strip showed running; another turn since is no match. */
-function steerItem(runId, id, turn = "") {
+ *  `turn`: the reply the strip showed running; another turn since is no match. `by`: an orchestrator, only one it sent. */
+function steerItem(runId, id, turn = "", { by = "" } = {}) {
   const q = pending.get(runId) || [];
-  const i = q.findIndex((m) => m.id === id && m.role === "user");
-  if (i < 0) throw new Error("that message has already gone out");
+  const i = q.findIndex((m) => m.id === id && m.role === "user" && (!by || m.by === by));
+  if (i < 0) throw new Error(by ? `no follow-up ${id} of yours is queued in ${runId}: it has gone out, or was never yours` : "that message has already gone out");
   const job = running.get(runId);
   if (!job || !job.live || !job.steer || job.stopped || job.interrupting || (job.idle && job.idle())) throw new Error("no turn running here takes a steer: send it now instead");
   if (turn && job.msgId !== turn) throw new Error("that turn has ended: the message stays queued for the next");
@@ -883,7 +886,8 @@ function resumeHeld(cut = [], config = store.readConfig()) {
       if (tasks.exists(c.runId)) starts.push({ runId: c.runId, note: "Started again: Bridge's server restarted during its first turn." });
       continue;
     }
-    const mine = c.steers.filter(Boolean).map((text) => ({ id: crypto.randomUUID().slice(0, 8), text, label: "follow-up", role: "user", at }));
+    // Each as it was sent: the orchestrator's keep its `by`, a harness nudge stays Bridge's.
+    const mine = c.steers.filter((s) => s && s.text).map(({ text, by }) => ({ id: crypto.randomUUID().slice(0, 8), text, label: "follow-up", role: text.startsWith("[harness]") ? "harness" : "user", at, ...(by ? { by } : {}) }));
     queues[c.runId] = [{ id: crypto.randomUUID().slice(0, 8), text: resumeNote(c), label: "restart", role: "harness", at }, ...mine, ...(Array.isArray(queues[c.runId]) ? queues[c.runId] : [])];
     const msg = store.appendMessage(run, { role: "event", phase: "restart", text: "Resumed automatically after a restart" });
     store.saveRun(run);
@@ -931,7 +935,7 @@ function steer(runId, text, { config, by = "" }) {
     gathering.set(runId, g);
     return { steered: true };
   }
-  const out = startFollowup(runId, text, { config, queue: true, by });
+  const out = startFollowup(runId, text, { config, queue: true, by, mode: "steer" });
   // Why it waits: Cursor's turn is one closed-off process, a slash command only opens a turn.
   const why = slash ? "a slash command only runs at the start of a turn" : job ? `${agents.AGENTS[job.agent || "claude"].label} can't take a message mid-turn` : "";
   return out && out.queued ? { steered: false, queued: true, id: out.id, held: out.held, position: out.position, ...(why ? { why } : {}) } : { steered: false, started: true };
@@ -986,7 +990,7 @@ function interrupt(runId, text, { config, id = "", role = "user", label = "follo
   // Steers gathered a moment ago go with it, behind it: the turn they were for is ending.
   flushSteers(runId, { queue: true, drainAfter: false });
   const q = (pending.get(runId) || []).filter((m) => m.id !== id);
-  q.unshift(own ? { ...own, text } : { id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now(), ...(sender ? { by: sender } : {}) });
+  q.unshift({ ...(own ? { ...own, text } : { id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now(), ...(sender ? { by: sender } : {}) }), mode: "interrupt" });
   pending.set(runId, q);
   queueChanged(runId);
   // Only waiting on its background work: nothing to interrupt.
@@ -1043,14 +1047,15 @@ function startTask(runId, { config, note = "" }) {
   bus.broadcast("message", { runId, message: msg });
   // The mode line rides on the first message; later turns restate it (modeLine).
   const rule = modeLine(run, store.jobOpts(config, run));
-  // An orchestrator's brief says "I" for the orchestrator, not for you.
+  // An orchestrator's brief says "I" for the orchestrator, not for you; and only its workers hear how to reach it.
   const by = (tasks.readMeta(runId) || {}).spawnedBy;
-  const whose = by && projects.isOrchestrator(by) ? " (the orchestrator wrote it)" : "";
+  const orchestrated = !!by && projects.isOrchestrator(by);
+  const tell = orchestrated ? ` What it asked you to tell it, or must know before your report: \`${BRIDGE} tell "<msg>"\` (\`--now\` wakes it); don't wait for a reply.` : "";
   return launch(run, {
     kind: "task",
     label: "worker",
     config,
-    prompt: `Read ${p.brief}${whose} and begin.${rule ? `\n\n## Bridge\n- ${rule}` : ""}`,
+    prompt: `Read ${p.brief}${orchestrated ? " (the orchestrator wrote it)" : ""} and begin.${tell}${rule ? `\n\n## Bridge\n- ${rule}` : ""}`,
   });
 }
 

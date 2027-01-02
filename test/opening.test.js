@@ -84,14 +84,16 @@ test("a worker opens on its brief, no pipeline text; a plan-mode worker is told 
   await waitFor(idle(plan.taskId), 15000, "plan worker idle");
 });
 
-test("a worker its orchestrator spawned hears whose brief it reads: its \"I\" is the orchestrator, not you", async () => {
+test("a worker its orchestrator spawned hears whose brief it reads (its \"I\" is the orchestrator, not you) and how to tell it something", async () => {
   const project = (await api("GET", "/api/projects")).projects.find((p) => p.path === REPO) || (await api("POST", "/api/projects", { path: REPO })).project;
   const orch = (await api("POST", `/api/projects/${project.id}/orchestrator`, {})).runId;
   const t = await api("POST", "/api/tasks", { repo: REPO, title: "from the lead", brief: "Open the PR. I merge.\nstub:report=ready-for-review", by: orch });
   assert.equal(t.ok, true, t.error);
   const brief = path.join(DATA, "tasks", t.taskId, "brief.md");
-  assert.equal(await promptOf(t.taskId), `Read ${brief} (the orchestrator wrote it) and begin.\n\n## Bridge\n- You are on BYPASS PERMISSIONS: nothing waits for Alex's OK, outward writes included; your own judgment decides.`);
+  assert.equal(await promptOf(t.taskId), `Read ${brief} (the orchestrator wrote it) and begin. What it asked you to tell it, or must know before your report: \`${path.join(ROOT, "bin", "bridge")} tell "<msg>"\` (\`--now\` wakes it); don't wait for a reply.\n\n## Bridge\n- You are on BYPASS PERMISSIONS: nothing waits for Alex's OK, outward writes included; your own judgment decides.`);
   await waitFor(idle(t.taskId), 15000, "worker idle");
+  const first = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.find((m) => m.role === "user");
+  assert.equal(first.by, orch, "its chat shows the brief as the orchestrator's");
 });
 
 test("Bypass is said when a session hasn't heard it: its first turn, a change of mode, a compaction; the other modes every turn", async () => {
