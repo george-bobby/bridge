@@ -135,6 +135,7 @@ struct SettingEntry {
         .init(pane: .general, title: "When an agent proposes a memory", words: "notifications notify memory proposal approve", query: "notify memory"),
         .init(pane: .general, title: "Dock badge", words: "notifications dock badge count", query: "dock badge"),
         .init(pane: .general, title: "Keep the Mac awake", words: "keep mac awake sleep idle caffeinate power", query: "awake"),
+        .init(pane: .general, title: "Heavy commands at once", words: GeneralSettings.laneWords, query: "heavy"),
         .init(pane: .general, title: "Walkthroughs", words: GeneralSettings.walkthroughWords, query: "walkthroughs"),
         .init(pane: .agents, title: "Installed agents", words: "agent installed version claude codex cursor devin", query: "agent installed"),
         .init(pane: .agents, title: "Agent updates", words: "agent update upgrade check latest version automatically claude codex cursor devin", query: "update automatically"),
@@ -755,6 +756,18 @@ struct GeneralSettings: View {
         if Prefs.hit(q, "keep mac awake sleep idle caffeinate power") {
             SRow(title: "Keep the Mac awake", detail: "The display stays on while a turn is running") {
                 SToggle(on: $m.keepAwake)
+            }
+        }
+        if Prefs.hit(q, Self.laneWords) { lane }
+    }
+    static let laneWords = "heavy commands at once lane slots queue test gates builds load swap parallel workers"
+
+    /// Harness `laneSlots` (server/lane.js): how many `bridge lane` commands run at once, the rest wait their turn.
+    var lane: some View {
+        let slots = max(1, model.config["harness"]["laneSlots"].int > 0 ? model.config["harness"]["laneSlots"].int : 2)
+        return SRow(title: "Heavy commands at once", detail: "A project's heavy commands (its settings) wait for a slot, one at a time while the Mac is strained") {
+            SSelect(value: String(slots), choices: (1...8).map { (String($0), String($0)) }) { v in
+                if let n = Int(v), n != slots { Task { await model.saveConfig(["harness": ["laneSlots": n]]) } }
             }
         }
     }

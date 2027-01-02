@@ -1191,7 +1191,7 @@ function seed(dataDir) {
   fs.writeFileSync(
     path.join(dataDir, "projects.json"),
     JSON.stringify([
-      { id: "storefront", name: "storefront", path: REPO, createdAt: Date.now() },
+      { id: "storefront", name: "storefront", path: REPO, createdAt: Date.now(), heavy: ["npm test", "npm run e2e"] },
       // Relay on where no worker runs: storefront's report, caught up at boot, would start a relay turn.
       { id: "mobile", name: "mobile", path: "/Users/you/Development/mobile", createdAt: Date.now(), relay: true },
     ]),
@@ -2262,7 +2262,9 @@ function stuck() {
  * (#482 green and waiting for payments' review, #486 a draft still running
  * its checks, #479 red after a review asked for changes), a Codex turn waiting to run again, and the Mac
  * overloaded (load.view's shape): the rate-limit worker's test run is the
- * heavy one, and Spotlight indexes beside it. Demo has no tick.
+ * heavy one, and Spotlight indexes beside it. Its heavy lane (lane.view's
+ * shape): both slots taken, the Apple Pay worker's test run next in line.
+ * Demo has no tick.
  */
 function watches(every) {
   const at = Date.now() - (Date.now() % every);
@@ -2288,6 +2290,14 @@ function watches(every) {
         { runId: "t-241125-web-124-apple-pay", cores: 1.5, memory: 2.1, procs: 6, zombies: 3, top: "tsc, node", heavy: false },
       ],
       outside: [{ name: "Spotlight", what: "mds_stores", cores: 2, hint: "Exclude your code folders from Spotlight (System Settings › Spotlight › Search Privacy)" }],
+    },
+    lane: {
+      slots: 2,
+      run: [
+        { task: "t-241125-web-131-rate-limit", label: "npm test", at: Date.now() - 240_000 },
+        { task: "t-241125-web-136-edge-images", label: "npm run e2e", at: Date.now() - 95_000 },
+      ],
+      wait: [{ task: "t-241125-web-124-apple-pay", label: "npm test", at: Date.now() - 40_000 }],
     },
   };
 }
