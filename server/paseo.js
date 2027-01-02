@@ -11,6 +11,12 @@
  * polling, listeners and timers), persists the flag, and `boot()` leaves it
  * stopped at every server start until it's switched back on.
  *
+ * Setting up takes minutes (daemon start, plugin reload or install), so the
+ * routes only start it (`begin`, one run at a time) and `status()` says it's
+ * `working`, then why it `failed`. A daemon older than the CLI is restarted
+ * (`start`): Paseo Desktop updates itself under a running daemon, which then
+ * can't start plugin workers from the replaced app bundle.
+ *
  * The pairing link is a single-use invitation to this Mac: it is only ever
  * returned to a POST (which sessions can't send, see hooks/guard.js) and
  * never logged. `BRIDGE_PASEO` points at another paseo binary (the tests' fake).
@@ -77,7 +83,7 @@ async function must(args, what, opts) {
 
 const DEMO = {
   cli: true,
-  host: { setUp: true, running: true, version: "0.17.5", port: PORT },
+  host: { setUp: true, running: true, version: "0.17.5", stale: false, port: PORT },
   relay: true,
   plugin: { state: "running", error: "", here: true },
 };
@@ -87,21 +93,45 @@ function enabled() {
   return store.readConfig().harness.paseoEnabled !== false;
 }
 
-/** What the Connect page shows: Paseo, Bridge's host and its relay, and the plugin in it. */
+/** The setup under way (`begin`), why the last one failed, and the last full `read()`. */
+let job = null;
+let failed = "";
+let last = null;
+
+/** The daemon's version, and whether it's older than the CLI's (Paseo updated under it). */
+async function daemon() {
+  const [status, cliVersion] = await Promise.all([run(["daemon", "status", "--json"]), run(["--version"])]);
+  const d = parse(status.out) || {};
+  const version = String(d.daemonVersion || "");
+  const latest = cliVersion.ok ? cliVersion.out.trim() : "";
+  return { d, version, stale: d.localDaemon === "running" && !!version && !!latest && version !== latest };
+}
+
+const base = () => ({ download: "https://paseo.sh/download", enabled: enabled(), working: !!job, failed });
+const offline = () => ({ cli: !!cli(), host: { setUp: configured(), running: false, version: "", stale: false, port: PORT }, relay: false, plugin: { state: "missing", error: "", here: false } });
+
+/**
+ * What the Connect page shows: Paseo, Bridge's host and its relay, and the
+ * plugin in it. While a setup runs, the last reading: the daemon it's
+ * starting can take the CLI's whole timeout to answer.
+ */
 async function status() {
-  const base = { download: "https://paseo.sh/download", enabled: enabled() };
-  if (env.demo) return { ...base, ...DEMO, host: { ...DEMO.host, running: base.enabled }, plugin: { ...DEMO.plugin, state: base.enabled ? DEMO.plugin.state : "disabled" } };
-  const off = { setUp: configured(), running: false, version: "", port: PORT };
-  if (!cli()) return { ...base, cli: false, host: off, relay: false, plugin: { state: "missing", error: "", here: false } };
-  if (!off.setUp) return { ...base, cli: true, host: off, relay: false, plugin: { state: "missing", error: "", here: false } };
-  const [daemon, plugins] = await Promise.all([run(["daemon", "status", "--json"]), run(["plugin", "ls", "--json"])]);
-  const d = parse(daemon.out) || {};
+  if (job && !env.demo) return { ...(last || offline()), ...base() };
+  return (last = await read());
+}
+
+async function read() {
+  const now = base();
+  if (env.demo) return { ...now, ...DEMO, host: { ...DEMO.host, running: now.enabled }, plugin: { ...DEMO.plugin, state: now.enabled ? DEMO.plugin.state : "disabled" } };
+  const off = offline();
+  if (!off.cli || !off.host.setUp) return { ...now, ...off };
+  const [{ d, version, stale }, plugins] = await Promise.all([daemon(), run(["plugin", "ls", "--json"])]);
   const list = parse(plugins.out);
   const p = Array.isArray(list) ? list.find((x) => x && x.id === ID) : null;
   return {
-    ...base,
+    ...now,
     cli: true,
-    host: { ...off, running: d.localDaemon === "running", version: String(d.daemonVersion || "") },
+    host: { ...off.host, running: d.localDaemon === "running", version, stale },
     relay: !!(d.relay && d.relay.enabled),
     plugin: p
       ? { state: p.enabled === false ? "disabled" : String(p.status || "unknown"), error: String(p.error || ""), here: path.resolve(String(p.path || "")) === PLUGIN }
@@ -117,10 +147,18 @@ async function shareModels() {
   if (dir && dir !== modelsDir(readJson(path.join(home(), "config.json")))) await must(["daemon", "config", "set", "providers.local.modelsDir", dir, "--string"], "point its speech models at your own Paseo's");
 }
 
+/** Bridge's daemon up, on the CLI's version: one Paseo updated under is stopped and started fresh. */
+async function start() {
+  await must(["daemon", "start", "--json"], "start Bridge's host", { timeout: 120000 });
+  if (!(await daemon()).stale) return;
+  await must(["daemon", "stop", "--json"], "stop Bridge's outdated host", { timeout: 30000 });
+  await must(["daemon", "start", "--json"], "restart Bridge's host", { timeout: 120000 });
+}
+
 /**
  * Set up (or repair) Bridge's host: its config (port 6768, relay and plugins
  * on, your own Paseo's speech models), Bridge's address for the plugin, the
- * daemon started, and the plugin installed from this checkout (reloaded when
+ * daemon started (`start`), and the plugin installed from this checkout (reloaded when
  * it already is; one installed from another folder is swapped). The plugin
  * leaves your own Paseo, with the agents it made there.
  */
@@ -139,15 +177,15 @@ async function setup() {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, "connection.json"), JSON.stringify({ version: 1, values: { url: `http://127.0.0.1:${env.port}` } }));
   }
-  await must(["daemon", "start", "--json"], "start Bridge's host", { timeout: 120000 });
-  const now = await status();
+  await start();
+  const now = await read();
   if (now.plugin.state !== "missing" && now.plugin.here) await must(["plugin", "reload", ID], "reload the plugin", { timeout: 60000 });
   else {
     if (now.plugin.state !== "missing") await must(["plugin", "remove", ID], "remove the old plugin", { timeout: 60000 });
     await must(["plugin", "install", PLUGIN, "--id", ID], "install the plugin", { timeout: 120000 });
   }
   await leave();
-  return status();
+  return (last = await read());
 }
 
 /** Bridge's plugin out of your own Paseo (where it lived before Bridge had a host), with the agents it made there. */
@@ -172,20 +210,41 @@ async function pair({ relay = false } = {}) {
   return { relay: !!offer.relayEnabled, url: String(offer.url || "") };
 }
 
+/** Starts `setup` unless one is running (the Set up button and the switch), and answers at once with `working` on. */
+function begin() {
+  if (!env.demo && !cli()) throw new Error("Paseo isn't installed on this Mac");
+  if (!job) {
+    failed = "";
+    job = setup()
+      .catch((e) => {
+        failed = String(e.message || e).split("\n")[0].replace(/^(Error: )?(Request failed: )?/, "");
+      })
+      .finally(() => {
+        job = null;
+      });
+  }
+  return status();
+}
+
+/** Resolves once no setup is running (tests, and off waiting for on to finish). */
+const idle = () => job || Promise.resolve();
+
 /**
  * Turns the phone remote on or off (Settings › Remote): off stops Bridge's
  * daemon, which stops the plugin's polling, listeners and timers with it;
- * on brings it back the same way `setup` does. Persists either way, so a
+ * on starts `setup` in the background (`begin`). Persists either way, so a
  * restart leaves it as you left it (`boot`).
  */
 async function setEnabled(on) {
   store.writeConfig({ harness: { paseoEnabled: !!on } });
   if (env.demo) return status();
   if (!on) {
+    await idle();
+    failed = "";
     if (cli() && configured()) await run(["daemon", "stop", "--json"], { timeout: 30000 });
     return status();
   }
-  return cli() ? setup() : status();
+  return cli() ? begin() : status();
 }
 
 /** At server start: bring Bridge's host up once it's set up, unless the phone remote is off. */
@@ -194,10 +253,8 @@ function boot() {
   shareModels()
     // Not fatal at boot: the host still starts, on its own models folder.
     .catch((e) => console.error(`paseo: ${e.message}`))
-    .then(() => run(["daemon", "start", "--json"], { timeout: 120000 }))
-    .then((out) => {
-      if (!out.ok) console.error(`paseo: Bridge's host didn't start: ${out.err.split("\n")[0]}`);
-    });
+    .then(start)
+    .catch((e) => console.error(`paseo: Bridge's host didn't start: ${e.message.split("\n")[0]}`));
 }
 
-module.exports = { status, setup, pair, setEnabled, boot, PLUGIN, PORT };
+module.exports = { status, setup, begin, idle, pair, setEnabled, boot, PLUGIN, PORT };
