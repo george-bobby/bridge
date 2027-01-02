@@ -20,6 +20,7 @@ const path = require("path");
 const env = require("./env");
 const { wellFormed, readJson, writeJson } = require("./text");
 const { EFFORTS } = require("./agents");
+const modes = require("./modes");
 
 // Everything mutable lives under data/, which is gitignored wholesale (bar the
 // committed config.example.json). Keeping it in one directory is what makes
@@ -42,14 +43,10 @@ const PATHS = {
  * defaults), validated here for all three callers: the defaults in
  * config.json, a chat's overrides and the argv server/jobs.js builds.
  */
-const PERMISSION_MODES = ["plan", "manual", "acceptEdits", "auto", "bypassPermissions"];
 const EFFORT_LEVELS = ["", ...EFFORTS];
 
 const DEFAULT_JOB_OPTS = {
   model: "opus",
-  // How much the session may do unattended: plan, manual, acceptEdits and auto hand
-  // it less rope, and their prompts reach you (the ask lifecycle in jobs.js).
-  permissionMode: "bypassPermissions",
   // "" is the model's own default; anything else, the level the model offers
   // nearest to it (agents.tune).
   effort: "",
@@ -88,9 +85,8 @@ function sanitizeJobOpts(patch) {
     // there is how you get one rooted at /.
     if (v === "" || (path.isAbsolute(v) && isDir(v))) out.workdir = v;
   }
-  if (patch.permissionMode != null && PERMISSION_MODES.includes(String(patch.permissionMode))) {
-    out.permissionMode = String(patch.permissionMode);
-  }
+  // Any agent's mode id or a rung's name (server/modes.js): jobOpts makes it the chat's agent's own.
+  if (patch.permissionMode != null && modes.rungOf(String(patch.permissionMode))) out.permissionMode = String(patch.permissionMode);
   if (patch.effort != null && EFFORT_LEVELS.includes(String(patch.effort))) {
     out.effort = String(patch.effort);
   }
@@ -109,7 +105,8 @@ function sanitizeJobOpts(patch) {
  *  defaults over the built-ins. An orchestrator's agent and model are always
  *  its project's, so its composer and Overview › Projects show one pick. */
 function jobOpts(config, run, { fresh = false } = {}) {
-  const base = { ...DEFAULT_JOB_OPTS, ...((config && config.followup) || {}) };
+  const { modes: _defaults, permissionMode: _old, ...followup } = (config && config.followup) || {};
+  const base = { ...DEFAULT_JOB_OPTS, ...followup };
   if (!run) return base;
   const projects = require("./projects");
   const orchestrator = run.kind === "orchestrator" || projects.isOrchestrator(run.runId);
@@ -131,7 +128,25 @@ function jobOpts(config, run, { fresh = false } = {}) {
     if ((out.agent || "claude") !== (under.agent || "claude") && over.agentModel === undefined) out.agentModel = "";
     return out;
   };
-  return onto(onto(base, role), own);
+  const out = onto(onto(base, role), own);
+  const agent = out.agent || "claude";
+  // A mode another agent named (a switch, failover, a rung from `bridge spawn`) is this agent's on the same rung.
+  out.permissionMode = modes.native(agent, own.permissionMode || "") || defaultMode(config, agent);
+  return out;
+}
+
+/** The mode a chat of `agent` starts in when it names none: Settings' pick for that agent, else its full access. */
+function defaultMode(config, agent = "claude") {
+  const picked = (((config && config.followup) || {}).modes || {})[agent];
+  return modes.native(agent, picked || "") || modes.native(agent, "full");
+}
+
+/** Settings' default mode per agent (`followup.modes`): only an agent's own mode ids. */
+function sanitizeModes(m) {
+  const out = {};
+  if (!m || typeof m !== "object") return out;
+  for (const agent of Object.keys(modes.MODES)) if (m[agent] != null && modes.list(agent).some((r) => r.id === String(m[agent]))) out[agent] = String(m[agent]);
+  return out;
 }
 
 /**
@@ -280,9 +295,13 @@ function readConfig() {
 function writeConfig(patch) {
   const next = readConfig();
   if (patch.followup && typeof patch.followup === "object") {
-    const { workdir, ...opts } = sanitizeJobOpts(patch.followup);
+    const { workdir, permissionMode, ...opts } = sanitizeJobOpts(patch.followup);
     Object.assign(next.followup, opts);
+    const picked = sanitizeModes(patch.followup.modes);
+    if (Object.keys(picked).length) next.followup.modes = { ...sanitizeModes(next.followup.modes), ...picked };
   }
+  // The default mode is per agent (`modes`): there is no single one.
+  delete next.followup.permissionMode;
   if (patch.harness && typeof patch.harness === "object") next.harness = sanitizeHarness(patch.harness, next.harness);
   const { harness, ...rest } = next;
   const packed = packHarness(harness);
@@ -997,6 +1016,7 @@ module.exports = {
   mcpPick,
   sanitizeJobOpts,
   jobOpts,
+  defaultMode,
   readConfig,
   writeConfig,
   summariseUsage,

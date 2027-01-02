@@ -1198,7 +1198,7 @@ function seed(dataDir) {
   );
   fs.writeFileSync(
     path.join(dataDir, "config.json"),
-    JSON.stringify({ followup: { model: "opus", permissionMode: "bypassPermissions", effort: "medium" }, harness: { autoArchiveDays: 0 } }), // auto-archive off: Done chats leave the sidebar by default, and the demo's Done ones are there to be seen
+    JSON.stringify({ followup: { model: "opus", effort: "medium" }, harness: { autoArchiveDays: 0 } }), // auto-archive off: Done chats leave the sidebar by default, and the demo's Done ones are there to be seen
   );
   seedMemory(path.join(dataDir, "memory", "storefront"));
   seedSchedules(dataDir);

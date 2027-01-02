@@ -248,7 +248,7 @@ function snapshot() {
     config,
     jobs: { running: jobs.runningIds(), awaiting: jobs.awaitingIds(), turns: jobs.activeTurns() },
     watches: harness.watching(),
-    meta: { workdir: jobs.resolveWorkdir(), root: ROOT, head: HEAD, projects: projects.withRoot(), demo: !!env.demo },
+    meta: { workdir: jobs.resolveWorkdir(), root: ROOT, head: HEAD, projects: projects.withRoot(), demo: !!env.demo, modes: require("./modes").MODES },
     restart: restart.view(),
   };
 }
@@ -1186,9 +1186,13 @@ async function handle(req, res) {
         if (!run) throw new Error("unknown run");
         const clean = store.sanitizeJobOpts(body.opts);
         if (orchestratorPick(run, clean)) Object.assign(run, store.loadRun(id));
-        // A relay worker handed to another agent takes that agent's working mode (jobs.agentMode).
-        const mode = clean.agent && clean.permissionMode == null && jobs.agentMode(run, store.jobOpts(store.readConfig(), run).agent || "claude", clean.agent);
+        // A chat handed to another agent keeps its mode's rung (jobs.agentMode), said in the chat.
+        const from = store.jobOpts(store.readConfig(), run).agent || "claude";
+        const mode = clean.agent && clean.agent !== from && clean.permissionMode == null && jobs.agentMode(run, from, clean.agent);
+        const move = mode ? jobs.modeMove(run, from, clean.agent, mode) : "";
         run.opts = { ...run.opts, ...clean, ...(mode ? { permissionMode: mode } : {}) };
+        const { AGENTS } = require("./agents");
+        if (move) bus.broadcast("message", { runId: id, message: store.appendMessage(run, { role: "event", phase: "agent", text: `Agent changed from ${AGENTS[from].label} to ${AGENTS[clean.agent].label}${move}` }) });
         store.saveRun(run);
         bus.broadcast("run-updated", { runId: id });
         sendJson(res, 200, { ok: true, opts: run.opts, effective: store.jobOpts(store.readConfig(), run) });
@@ -1269,10 +1273,10 @@ async function handle(req, res) {
           const after = store.jobOpts(store.readConfig(), store.loadRun(id));
           return sendJson(res, 200, { ok: true, agent: clean.agent, model: clean.agent === "claude" ? after.model || "" : after.agentModel || "", queued: jobs.isRunning(id) });
         }
-        const before = require("./failover").pin(run, clean.agent, clean.agentModel);
+        const { before, move } = require("./failover").pin(run, clean.agent, clean.agentModel);
         const labels = { claude: "Claude", codex: "Codex", cursor: "Cursor", devin: "Devin" };
         const label = labels[clean.agent];
-        const text = `Agent changed from ${labels[before]} to ${label}; ${jobs.isRunning(id) ? "the current turn will finish and " : ""}the next turn will use ${label}`;
+        const text = `Agent changed from ${labels[before]} to ${label}; ${jobs.isRunning(id) ? "the current turn will finish and " : ""}the next turn will use ${label}${move}`;
         const msg = store.appendMessage(run, { role: "event", phase: "agent", text });
         store.saveRun(run);
         bus.broadcast("message", { runId: id, message: msg });

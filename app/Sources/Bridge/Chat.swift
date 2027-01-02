@@ -812,6 +812,8 @@ struct StepView: View, Equatable {
             SteerStep(step: step)
         case "note":
             NoteStep(step: step)
+        case "mode":
+            ModeStep(step: step)
         case "artifact":
             ArtifactCard(artifact: Artifact(step), runId: runId)
         case "tool":
@@ -1313,7 +1315,7 @@ struct Composer: View {
     func chipLabels(_ agent: AgentKind) -> ChipLabels {
         let m = AgentModelPicker.labels(model, agent, value(agent == .claude ? "model" : "agentModel").string, effort: value("effort").string, fast: value("fast").bool, window: value("window").string)
         let adaptive = adaptiveLabel
-        return ChipLabels(agent: agent, model: adaptive.isEmpty ? m.label : adaptive, detail: adaptive.isEmpty ? m.detail : "", access: AccessMode.of(value("permissionMode").string), zoom: Zoom.shared.factor)
+        return ChipLabels(agent: agent, model: adaptive.isEmpty ? m.label : adaptive, detail: adaptive.isEmpty ? m.detail : "", access: model.access(agent, value("permissionMode").string), zoom: Zoom.shared.factor)
     }
 
     var adaptiveLabel: String {

@@ -159,8 +159,8 @@ test("a resumed Devin session skips its replay, takes the chat's mode and model,
   assert.deepEqual(d.ad.answer(ask.request_id, { behavior: "allow" }), [], "answered once");
   const evs = d.feed(d.update({ sessionUpdate: "tool_call_update", toolCallId: "x1", status: "failed", content: [{ type: "content", content: { type: "text", text: "Tool execution was rejected" } }] }, { "cognition.ai/rejected": true }));
   assert.deepEqual(evs[0].message.content[0], { type: "tool_result", tool_use_id: "x1", content: "Cache the results too.", is_error: false }, "sent back with your words, not failed");
-  // Approved, it leaves plan mode into the mode it builds in: bypass, else accept-edits.
-  for (const [to, option] of [["bypassPermissions", "plan_bypass"], ["acceptEdits", "plan_accept_edits"], ["manual", "plan_accept_edits"]]) {
+  // Approved, it leaves plan mode into the mode it builds in: bypass, else accept-edits, Ask's too.
+  for (const [to, option] of [["bypass", "plan_bypass"], ["accept-edits", "plan_accept_edits"], ["ask", "plan_accept_edits"]]) {
     d.feed(d.update({ sessionUpdate: "tool_call", toolCallId: `x-${to}`, title: "Exit plan mode", kind: "switch_mode", rawInput: { plan: "Cache the search." } }, { "cognition.ai/inferenceToolName": "exit_plan_mode" }));
     const again = d.feed({ jsonrpc: "2.0", id: `p-${to}`, method: "session/request_permission", params: { sessionId: "s1", toolCall: { toolCallId: `x-${to}` }, options: planOptions } }).at(-1);
     d.ad.answer(again.request_id, { behavior: "allow" }, to);

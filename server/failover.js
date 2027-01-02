@@ -19,7 +19,7 @@ const store = require("./store");
 const tasks = require("./tasks");
 const relay = require("./relay");
 const bus = require("./bus");
-const { agentMode } = require("./session");
+const { agentMode, modeMove } = require("./session");
 
 const ORDER = ["claude", "cursor", "codex", "devin"];
 const NEAR_PCT = 95;
@@ -105,16 +105,17 @@ function applies(run, config = store.readConfig()) {
   return !!((config && config.harness) || {}).failover;
 }
 
-/** Pin a chat (not an orchestrator) to `to` with its own default model, as the agent route does. Returns the agent it was on. */
+/** Pin a chat (not an orchestrator) to `to` with its own default model, as the agent route does. Returns the agent it was on and the event line's words for its mode's move (session.modeMove). */
 function pin(run, to, model = "", config = store.readConfig()) {
   const before = store.jobOpts(config, run).agent || "claude";
   const mode = agentMode(run, before, to);
+  const move = modeMove(run, before, to, mode);
   run.opts = { ...run.opts, agent: to, ...(mode ? { permissionMode: mode } : {}) };
   if (to === "claude") {
     delete run.opts.agentModel;
     if (model) run.opts.model = model;
   } else run.opts.agentModel = model || "";
-  return before;
+  return { before, move };
 }
 
 /** The agent's own reading and the catalog for the next launch, when they're missing or stale (only the agent in use: no other plan's API is asked). */
@@ -139,7 +140,7 @@ function before(run, opts, config = store.readConfig()) {
   if (!hit) return null;
   const to = next({ from, order: ((config || {}).harness || {}).failoverOrder, catalog: agents.cachedCatalog(), usage: u });
   if (!to) return null;
-  const text = `Switched from ${label(from)} to ${label(to.agent)}: ${hit.why}`;
+  let text = `Switched from ${label(from)} to ${label(to.agent)}: ${hit.why}`;
   let adaptiveTurn = false;
   if (isOrchestrator(run)) {
     const id = run.project || projects.of(run);
@@ -150,8 +151,9 @@ function before(run, opts, config = store.readConfig()) {
       bus.broadcast("projects", { projects: projects.withRoot() });
     }
     const mode = agentMode(run, from, to.agent);
+    text += modeMove(run, from, to.agent, mode);
     if (mode) run.opts = { ...run.opts, permissionMode: mode };
-  } else pin(run, to.agent, "", config);
+  } else text += pin(run, to.agent, "", config).move;
   store.appendMessage(run, { role: "event", phase: "agent", text });
   tasks.appendEvent({ taskId: run.runId, name: "failover", text, agent: from, to: to.agent });
   if (!isOrchestrator(run)) tell(run, text);

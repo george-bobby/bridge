@@ -19,9 +19,9 @@ enum AgentKind: String, CaseIterable, Identifiable {
     var hint: String {
         switch self {
         case .claude: return "Claude Code, in its own permission modes. Bridge's guard only refuses printing secrets, killing by pattern and writes to Bridge."
-        case .codex: return "OpenAI Codex CLI. Uses its own sandbox and approvals, which come to you; Bridge's guard doesn't apply."
-        case .cursor: return "Cursor's agent CLI. Uses its own permissions and asks nobody headless; Bridge's guard doesn't apply."
-        case .devin: return "Devin CLI. Uses its own permission modes, which come to you; Bridge's guard doesn't apply."
+        case .codex: return "OpenAI Codex CLI, in its own permission profiles, which ask you. Bridge's guard runs here too."
+        case .cursor: return "Cursor's agent CLI, in its own modes; headless, it refuses what it would ask. Bridge's guard runs here too."
+        case .devin: return "Devin CLI, in its own permission modes, which ask you. Bridge's guard runs here too."
         }
     }
     static func of(_ s: String) -> AgentKind { AgentKind(rawValue: s) ?? .claude }

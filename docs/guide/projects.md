@@ -99,4 +99,4 @@ Below them, its Automation:
 
 With Merge, Review or Resolve on, a worker doesn't wait for CI or a review inside its turn: after pushing it ends the turn, and Bridge starts its next one when the PR's checks finish (once per push) or someone else reviews it. Its own replies on its threads never wake it, and Inbox › Activity lists each wake.
 
-Outside Bypass permissions, whatever you turn on, Slack messages, Linear issues and new threads stay drafts for you to approve.
+Outside an agent's full mode, whatever you turn on, Slack messages, Linear issues and new threads stay drafts for you to approve.

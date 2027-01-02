@@ -315,7 +315,7 @@ struct ComposePage: View {
     @StateObject private var effortPicked = Box(false)
     @StateObject private var fast = Box(false)
     @StateObject private var window = Box("")
-    @StateObject private var mode = Box("bypassPermissions")
+    @StateObject private var mode = Box("")
     @StateObject private var git = Box<JSON>(.null)
     @StateObject private var workspace = Box("worktree")
     @StateObject private var base = Box("")
@@ -376,7 +376,7 @@ struct ComposePage: View {
             effortPicked.v = false
             fast.v = d["fast"].bool
             window.v = d["window"].string
-            mode.v = d["permissionMode"].nonEmpty ?? "bypassPermissions"
+            mode.v = ""
         }
         .onChange(of: project.v) { if !agentPicked.v { projectAgent() } }
         // A picker's popover takes Esc for itself; the page only closes on the next one.
@@ -540,7 +540,8 @@ struct ComposePage: View {
         guard !busy.v, !full.isEmpty else { return }
         busy.v = true
         let isClaude = agent.v == "claude"
-        var opts: [String: Any] = ["permissionMode": mode.v, "window": window.v]
+        var opts: [String: Any] = ["window": window.v]
+        if !mode.v.isEmpty { opts["permissionMode"] = mode.v }
         if adaptiveMode.v.isEmpty || agentPicked.v {
             opts.merge(["agent": agent.v, "fast": fast.v]) { $1 }
             if effortPicked.v { opts["effort"] = effort.v }

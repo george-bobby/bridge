@@ -18,6 +18,7 @@ const fs = require("fs");
 const path = require("path");
 const env = require("./env");
 const { clip: clipText } = require("./text");
+const modes = require("./modes");
 
 const AGENTS = {
   claude: { label: "Claude", bin: () => env.claudeBin },
@@ -32,7 +33,6 @@ const NAMES = Object.keys(AGENTS);
  *  protocol server on stdio, and the session, its permissions, model and the
  *  prompt go over it (`appServer`, `acp`). `model` and `window` come from `tune`. */
 function command(agent, { workdir, sessionId, permissionMode, model, window = 0, guard = "", mcpOff = [] }) {
-  const full = permissionMode === "bypassPermissions";
   const bin = AGENTS[agent].bin();
   // Codex's app server streams each message as it is written; `exec --json`
   // only hands one over whole. Its window is a config value of the process.
@@ -44,12 +44,9 @@ function command(agent, { workdir, sessionId, permissionMode, model, window = 0,
     // the repo brings its own .cursor/mcp.json: those still need your OK in Cursor.
     const ownServers = fs.existsSync(path.join(workdir, ".cursor", "mcp.json"));
     const args = ["-p", "--output-format", "stream-json", "--stream-partial-output", "--trust", ...(ownServers ? [] : ["--approve-mcps"]), "--workspace", workdir];
-    // Cursor has no edits-only mode: --force lets it edit and run commands.
-    // Auto is its auto-review: a classifier runs safe calls, and the rest,
-    // which would prompt, are refused headless.
-    if (full || permissionMode === "acceptEdits") args.push("--force");
-    else if (permissionMode === "auto") args.push("--auto-review");
-    else if (permissionMode === "plan") args.push("--mode", "plan");
+    // Its modes (server/modes.js) as flags; a resumed chat's stored mode is set first (history.cursorMode).
+    // Auto-review and Allowlist refuse what would prompt: headless, nobody is asked.
+    args.push(...(CURSOR_FLAGS[modes.native("cursor", permissionMode)] || []));
     if (sessionId) args.push("--resume", sessionId);
     if (model) args.push("--model", model);
     // Its stream-json says each model call's usage only when asked: how full the window is mid-turn.
@@ -59,6 +56,8 @@ function command(agent, { workdir, sessionId, permissionMode, model, window = 0,
   if (agent === "devin") return { bin, args: ["acp", "--process-model", "in-process", ...(model ? ["--model", model] : [])], rpc: true };
   throw new Error(`unknown agent: ${agent}`);
 }
+
+const CURSOR_FLAGS = { plan: ["--mode", "plan"], ask: ["--mode", "ask"], "auto-review": ["--auto-review"], "run-everything": ["--force"] };
 
 /** Bridge's guard as a Codex PreToolUse hook, a `-c` override (TOML: a JSON string is a basic string). */
 const codexGuard = (cmd) => `hooks.PreToolUse=[{matcher="*",hooks=[{type="command",command=${JSON.stringify(cmd)},timeout=10}]}]`;
@@ -343,7 +342,9 @@ function cursor({ model: asked = "" } = {}) {
         // A question or plan says itself again whole as it completes: what the
         // step lifts its questions and plan from (stream.js, server/asks.js).
         const again = (name === "askQuestion" || name === "createPlan") && Object.keys(args).length ? [toolUse(ev.call_id, name, input)] : [];
-        return [...again, toolResult(ev.call_id, typeof body === "string" ? body : JSON.stringify(body), !ok)];
+        // Its model changing its own mode (plan ↔ agent): said in the chat; the next turn sets the chat's again (history.cursorMode).
+        const moved = key === "switchModeToolCall" && r.success && r.success.toModeId ? [{ type: "system", subtype: "mode_changed", from: String(r.success.fromModeId || ""), to: String(r.success.toModeId) }] : [];
+        return [...again, toolResult(ev.call_id, typeof body === "string" ? body : JSON.stringify(body), !ok), ...moved];
       }
       return [];
     }
@@ -421,20 +422,20 @@ function cursorName(id) {
 /* ---------------------------------------------- Codex over its app server */
 
 /**
- * Bridge's permission modes as Codex's own presets (its /approvals): manual
- * is Read Only (it asks before editing or running anything with effects),
- * accept-edits is Auto (edits and commands in the workspace, it asks to go
- * further: the network, a push, outside its roots), full access is Full
- * Access (no sandbox, it never asks). Auto is accept-edits with Codex's
- * auto review (`--approve-for-me`): its reviewer model, not you, decides
- * each escalation, and a rejection goes back to the model. Plan is Codex's
- * own plan mode (the turn's `collaborationMode`) in the Read Only preset.
- * What it asks reaches Bridge as a can_use_tool control request (appServer).
+ * Codex's own presets (its /permissions, server/modes.js): Read Only (it asks
+ * before editing or running anything with effects), Default (edits and
+ * commands in the workspace, it asks to go further: the network, a push,
+ * outside its roots), Approve for me (Default with Codex's auto review: its
+ * reviewer model, not you, decides each escalation, and a rejection goes back
+ * to the model) and Full Access (no sandbox, it never asks). Plan is Codex's
+ * own plan mode (the turn's `collaborationMode`) in Read Only. What it asks
+ * reaches Bridge as a can_use_tool control request (appServer).
  */
 function codexAccess(permissionMode, writable) {
-  if (permissionMode === "bypassPermissions") return { sandboxPolicy: { type: "dangerFullAccess" }, approvalPolicy: "never" };
-  const approvalsReviewer = permissionMode === "auto" ? "auto_review" : "user";
-  if (permissionMode !== "acceptEdits" && permissionMode !== "auto") return { sandboxPolicy: { type: "readOnly", networkAccess: false }, approvalPolicy: "on-request", approvalsReviewer };
+  const mode = modes.native("codex", permissionMode);
+  if (mode === "full-access") return { sandboxPolicy: { type: "dangerFullAccess" }, approvalPolicy: "never" };
+  const approvalsReviewer = mode === "approve-for-me" ? "auto_review" : "user";
+  if (mode !== "default" && mode !== "approve-for-me") return { sandboxPolicy: { type: "readOnly", networkAccess: false }, approvalPolicy: "on-request", approvalsReviewer };
   // The shared memory and the task folder sit outside the worktree: memory
   // proposals and the report must be writable.
   return { sandboxPolicy: { type: "workspaceWrite", writableRoots: writable, networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false }, approvalPolicy: "on-request", approvalsReviewer };
@@ -882,7 +883,7 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
       if (w.kind !== "plan") return [];
       approving = "";
       if (!allow) return [toolResult(w.item, response.message || "Plan not approved", true), ...result()];
-      mode = to && to !== "plan" ? to : "acceptEdits";
+      mode = to && to !== "plan" ? to : "default";
       next(true);
       text = "Implement the plan.";
       return [toolResult(w.item, "Plan approved: building it", false), ...go(true)];
@@ -899,15 +900,6 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
 }
 
 /* ------------------------------------------------------- Devin over ACP */
-
-// Bridge's permission modes as Devin's session modes. Plan is Devin's own: it
-// writes a plan and asks to leave plan mode, which comes to you (or relay) as
-// ExitPlanMode; approved, it builds on in the mode it was approved into.
-// Manual is Ask (it reads and answers): over ACP Devin has no mode that asks
-// before every edit, and its Code mode edits without asking. Auto is Smart:
-// edits in the folder run, a fast model runs the calls it judges safe, the
-// rest ask.
-const DEVIN_MODES = { plan: "plan", manual: "ask", acceptEdits: "accept-edits", auto: "smart", bypassPermissions: "bypass" };
 
 // Devin's tools under Claude Code's names, so the transcript, the task list and
 // the subagent cards read them the same way.
@@ -1004,6 +996,8 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
   let sid = sessionId;
   let text = "";
   let live = false; // the prompt is out: what streams now is this turn
+  let modeNow = ""; // the session's mode as Bridge last set it, or as Devin last said it changed
+  const expected = new Set(); // modes a plan's approval moves it through, on Bridge's say
   let resulted = false;
   let acu = 0;
   let window = 0;
@@ -1044,7 +1038,8 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
   const opened = (r, e) => {
     if (e) return fail(e);
     sid = sid || r.sessionId;
-    const mode = DEVIN_MODES[permissionMode] || "ask";
+    const mode = modes.native("devin", permissionMode) || "ask";
+    modeNow = mode;
     const options = r.configOptions || [];
     if ((r.modes || {}).currentModeId === mode) return configure(options);
     return call("session/set_mode", { sessionId: sid, modeId: mode }, (_, e2) => (e2 ? fail(e2) : configure(options)));
@@ -1109,6 +1104,14 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
     const parent = (meta["cognition.ai/subagent_context"] || {}).parentAgentId;
     const mine = !parent || parent === "root";
     switch (u.sessionUpdate) {
+      // A mode Devin took itself (Bridge's own set_mode, and a plan approved into plan_bypass, say what it expects).
+      case "current_mode_update": {
+        const to = String(u.currentModeId || "").replace(/^plan_/, "").replace(/_/g, "-");
+        if (expected.delete(to) || !to || to === modeNow) return [];
+        const from = modeNow;
+        modeNow = to;
+        return from ? [{ type: "system", subtype: "mode_changed", from, to }] : [];
+      }
       case "agent_message_chunk":
       case "agent_thought_chunk": {
         const t = (u.content || {}).type === "text" ? u.content.text : "";
@@ -1266,18 +1269,25 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
      * Bridge's answer to a permission request (Claude's shape, { behavior,
      * message }): allowed once or rejected once. A plan approved leaves plan
      * mode into `to`, the mode it builds in: bypass, else accept-edits (Devin
-     * offers no other), which Auto then turns to Smart.
+     * offers no other), which session/set_mode then moves to Smart; a chat on
+     * Ask builds in accept-edits, and its next turn asks again.
      */
     answer(id, response = {}, to = "") {
       const w = waiting.get(id);
       if (!w) return [];
       waiting.delete(id);
       const allow = response.behavior === "allow";
-      const want = w.plan && allow ? (to === "bypassPermissions" ? "plan_bypass" : "plan_accept_edits") : "";
+      const want = w.plan && allow ? (modes.native("devin", to) === "bypass" ? "plan_bypass" : "plan_accept_edits") : "";
       const pick = w.options.find((o) => o.optionId === want) || w.options.find((o) => o.kind === (allow ? "allow_once" : "reject_once"));
       if (w.plan && !allow) refused.set(w.call, response.message || "Plan not approved");
       send({ jsonrpc: "2.0", id: w.rpc, result: { outcome: pick ? { outcome: "selected", optionId: pick.optionId } : { outcome: "cancelled" } } });
-      if (want && to === "auto") call("session/set_mode", { sessionId: sid, modeId: DEVIN_MODES.auto }, () => []);
+      if (want) {
+        const via = want.replace(/^plan_/, "").replace(/_/g, "-");
+        const then = modes.native("devin", to) === "smart" ? "smart" : via;
+        expected.add(via).add(then);
+        modeNow = then;
+        if (then !== via) call("session/set_mode", { sessionId: sid, modeId: then }, () => []);
+      }
       return [];
     },
     /** The child closed its stdout before the turn's answer. */

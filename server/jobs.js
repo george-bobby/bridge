@@ -70,6 +70,7 @@ const memory = require("./memory");
 const roster = require("./roster");
 const checkpoint = require("./checkpoint");
 const relay = require("./relay");
+const modes = require("./modes");
 const asks = require("./asks");
 const suggest = require("./suggest");
 const { readJson, writeJson } = require("./text");
@@ -77,7 +78,7 @@ const versions = require("./versions");
 const adaptive = require("./adaptive");
 const failover = require("./failover");
 const { events, pending, running, isRunning, reserved, retrying, awaitAgent, reserve, runningIds, activeTurns, sessionPids, activity, turns, awaitingIds, announceStart, waitingIds, pendingPermissions, liveAsks, pendingCount, briefingImport } = require("./live");
-const { BRIDGE, WORKTREES, workingMode, startMode, agentMode, resolveWorkdir, permissionArgs, tuneOf, modeLine, roleOf, mcpPolicy, codexMcpOff, sessionSettings, guardCommand, fill, projectOf, systemPrompt, relayLine, relayOf, orchestratorRoster, rosterRows, lead, MCP_OFF, mcpLabel, routingLine, asksLine, FROM_ORCHESTRATOR, fromOrchestrator, mcpWaitMs, sessionEnv, terminalCommand } = require("./session");
+const { BRIDGE, WORKTREES, workingMode, startMode, agentMode, modeMove, resolveWorkdir, permissionArgs, tuneOf, modeLine, roleOf, mcpPolicy, codexMcpOff, sessionSettings, guardCommand, fill, projectOf, systemPrompt, relayLine, relayOf, orchestratorRoster, rosterRows, lead, MCP_OFF, mcpLabel, routingLine, asksLine, FROM_ORCHESTRATOR, fromOrchestrator, mcpWaitMs, sessionEnv, terminalCommand } = require("./session");
 const { wire, writeLine, addLiveStep, flushLive } = require("./stream");
 
 /* ------------------------------------------------------------------ launch */
@@ -108,6 +109,8 @@ function launch(run, { prompt: text, kind, config, label, sender, by = "" }) {
     adaptiveChoice = null;
     opts = { ...opts, agent: moved.agent, agentModel: "", ...(moved.agent === "claude" ? { model: store.jobOpts(config, null).model } : {}) };
   } else if (moved) opts = store.jobOpts(config, run);
+  // An adaptive pick or failover may have changed the agent: its own mode on the same rung.
+  opts = { ...opts, permissionMode: modes.native(opts.agent || "claude", opts.permissionMode) };
   const turnPrompt = kind === "followup" ? lead(ask, modeLine(run, opts)) : ask;
   const workdir = resolveWorkdir(run);
   const model = opts.model || "opus";
@@ -358,7 +361,7 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
   } catch {}
   // Codex takes the guard and a role's MCP pick per process; Cursor and Devin read the guard from their files (home.js guardHooks), Cursor headless loads every MCP server it's given, and Devin's ACP only adds.
   const mcpOff = agent === "codex" ? codexMcpOff(mcpPolicy(role, config, projectOf(run)), workdir) : [];
-  if (agent === "cursor" && sessionId && opts.permissionMode !== "plan") require("./history").cursorLeavePlan(sessionId);
+  if (agent === "cursor" && sessionId) require("./history").cursorMode(sessionId, opts.permissionMode);
   const turn = { workdir, sessionId, permissionMode: opts.permissionMode, model: tuned.model, effort: agent === "codex" ? tuned.effort : "", tier: tuned.tier, window: agent === "codex" ? tuned.window : 0, memoryDir, taskDir: dir, compact: kind === "compact", guard: agent === "codex" ? guardCommand("codex") : "", mcpOff, fork: fork && kind !== "compact" ? { from: fork.from, at: fork.at } : null };
   const cmd = agents.command(agent, turn);
   const child = spawn(cmd.bin, cmd.args, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: { ...sessionEnv(run, role, workdir), ...cmd.env } });
@@ -1379,6 +1382,7 @@ module.exports = {
   startMode,
   workingMode,
   agentMode,
+  modeMove,
   pendingCount,
   pauseSuggestions,
   scheduleBusy,

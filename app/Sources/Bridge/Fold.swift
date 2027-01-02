@@ -99,7 +99,7 @@ enum StepGroup: Identifiable, Equatable {
                 return (s["text"].string.isEmpty ? .skip : .fold, false)
             case "note": return (.fold, false)
             case "text": return (s["text"].string.isEmpty ? .skip : .keep, false)
-            case "steer", "artifact": return (.keep, false)
+            case "steer", "artifact", "mode": return (.keep, false)
             case "tool":
                 if [.edit, .subagent, .ask].contains(ToolKind.of(s["name"].string)) || s["ask"]["state"].string == "pending" || held.contains(s["id"].string) { return (.keep, true) }
                 if s["ok"] == .bool(false) { return (movedPast[i] ? .fold : .keep, true) }

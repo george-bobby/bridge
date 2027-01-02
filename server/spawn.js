@@ -160,7 +160,7 @@ async function spawnTask({ repo, title, brief, branch, unique = false, base = ""
   // project its agent's working mode in place of your default (jobs.startMode).
   const named = store.sanitizeJobOpts({ permissionMode: mode }).permissionMode;
   run.opts = { ...own, ...pin, workdir: wt.worktree };
-  const chosen = named || jobs.startMode(run, store.readConfig());
+  const chosen = named ? store.jobOpts(store.readConfig(), { ...run, opts: { ...run.opts, permissionMode: named } }).permissionMode : jobs.startMode(run, store.readConfig());
   if (chosen) run.opts.permissionMode = chosen;
   // A brief the orchestrator wrote shows as its message, not yours.
   const by = projects.isOrchestrator(meta.spawnedBy) ? meta.spawnedBy : "";
@@ -189,7 +189,7 @@ async function spawnTask({ repo, title, brief, branch, unique = false, base = ""
         r.opts = { ...current, ...repinned.opts, workdir: made.worktree };
         const modeRun = { ...r, opts: { ...r.opts } };
         delete modeRun.opts.permissionMode;
-        const pickedMode = named || (current.permissionMode === chosen ? jobs.startMode(modeRun, store.readConfig()) : current.permissionMode);
+        const pickedMode = named ? store.jobOpts(store.readConfig(), { ...r, opts: { ...r.opts, permissionMode: named } }).permissionMode : current.permissionMode === chosen ? jobs.startMode(modeRun, store.readConfig()) : current.permissionMode;
         if (pickedMode) r.opts.permissionMode = pickedMode;
         if (repinned.adaptive) store.appendMessage(r, { role: "event", phase: "agent", text: adaptive.event(repinned.adaptive) });
       } else {

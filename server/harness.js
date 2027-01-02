@@ -141,8 +141,9 @@ function updateProject(projectId, patch) {
   if (now.join() === was.join()) return project;
   if (now[0] !== was[0]) {
     const mode = jobs.agentMode(run, was[0], now[0]);
+    const move = jobs.modeMove(run, was[0], now[0], mode);
     if (mode) run.opts = { ...run.opts, permissionMode: mode };
-    const text = `Agent changed from ${LABELS[was[0]]} to ${LABELS[now[0]]}; ${jobs.isRunning(run.runId) ? "the current turn will finish and " : ""}the next turn will use ${LABELS[now[0]]}`;
+    const text = `Agent changed from ${LABELS[was[0]]} to ${LABELS[now[0]]}; ${jobs.isRunning(run.runId) ? "the current turn will finish and " : ""}the next turn will use ${LABELS[now[0]]}${move}`;
     bus.broadcast("message", { runId: run.runId, message: store.appendMessage(run, { role: "event", phase: "agent", text }) });
     store.saveRun(run);
   }
@@ -1041,7 +1042,7 @@ function approvePlan(taskId, { msgId = "", mode = "" } = {}) {
   }
   bus.broadcast("run-updated", { runId: taskId });
   const title = step && step.ask.title ? oneLine(step.ask.title, 100) : "";
-  const did = `approved the plan${title ? ` "${title}"` : ""}; ${to ? `building in ${to}` : "building it"}`;
+  const did = `approved the plan${title ? ` "${title}"` : ""}; ${to ? `building in ${require("./modes").nameOf(opts.agent || "claude", to)}` : "building it"}`;
   log(did, { taskId, extra: { handled: "relay", what: "plan", ask: title || "the plan", summary: did } });
   return true;
 }

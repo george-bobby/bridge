@@ -5,7 +5,7 @@
  * nothing here is meant for a person. Every command is a call to the local dashboard,
  * which owns the state; this script holds none.
  *
- *   bridge spawn --repo <path> --title "<t>" (--brief "<text>" | --brief - | --brief-file <f>) [--branch b] [--agent a] [--agent-model m] [--effort e] [--mode plan|manual|acceptEdits|auto|bypassPermissions] [--no-start] [--item <n>]
+ *   bridge spawn --repo <path> --title "<t>" (--brief "<text>" | --brief - | --brief-file <f>) [--branch b] [--agent a] [--agent-model m] [--effort e] [--mode plan|reads|edits|auto|full] [--no-start] [--item <n>]
  *                                            --item: the item on your task list it owns (else an orchestrator's spawn adds one); it ticks when the worker is Done
  *                                            --agent-model: that agent's model from the first turn on (an id it doesn't list is refused with the ones it does)
  *   bridge usage                              compact plan usage for every agent
@@ -181,8 +181,8 @@ const AGENTS = ["claude", "codex", "cursor", "devin"];
 const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 /** `move`'s words to the status it picks (server/status.js STATUSES; "" is Automatic); pinned and unpinned are the pin. */
 const MOVES = { needs: "needs", progress: "progress", review: "review", done: "done", auto: "" };
-/** Without --mode a worker starts in its project's working mode: accept-edits with relay on, else the user's default. */
-const MODES = ["plan", "manual", "acceptEdits", "auto", "bypassPermissions"];
+/** --mode is a rung (server/modes.js), the worker's agent's own mode on it. Without --mode a worker starts in its project's working mode: accept-edits with relay on, else the user's default. */
+const MODES = ["plan", "reads", "edits", "auto", "full"];
 
 /** What `bridge artifact` renders and the sandbox it renders in (the app's Sandbox.swift). */
 const ARTIFACT_RULES = [

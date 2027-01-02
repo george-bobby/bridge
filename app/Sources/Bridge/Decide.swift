@@ -596,7 +596,7 @@ struct DecisionCard: View {
                 Button("Request changes") { edit { $0.changing = true }; focus = .note }
                     .buttonStyle(LButton(small: true))
                 primary("Approve and build", enabled: true) { Task { await go(["behavior": "allow"]) } }
-                    .help(model.runOpt(d.run, "permissionMode").string == "plan" ? "Approve this plan: the chat leaves plan mode and builds it" : "Approve this plan: the chat builds it in the mode it's in")
+                    .help(model.access(model.agentFor(d.run), model.runOpt(d.run, "permissionMode").string).rung == "plan" ? "Approve this plan: the chat leaves plan mode and builds it" : "Approve this plan: the chat builds it in the mode it's in")
             }
         }
     }

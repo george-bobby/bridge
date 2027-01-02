@@ -277,6 +277,8 @@ extension AppModel {
         defaultWorkdir = s["meta"]["workdir"].string
         bridgeRoot = s["meta"]["root"].string
         demoServer = s["meta"]["demo"].bool
+        let table = s["meta"]["modes"].object.mapValues { $0.array.map(AccessMode.init) }
+        if table != modes { modes = table }
         if !bridgeRoot.isEmpty {
             UserDefaults.standard.set(bridgeRoot, forKey: "bridge.root")
             needsRoot = false

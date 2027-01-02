@@ -27,6 +27,7 @@
  */
 
 const { clip, oneLine } = require("./text");
+const modes = require("./modes");
 
 /** Whether relay covers a chat: a worker (it has task meta; an orchestrator has none) in a project with relay on. */
 const covers = (meta, project) => !!(meta && project && project.relay === true);
@@ -39,7 +40,7 @@ const covers = (meta, project) => !!(meta && project && project.relay === true);
  * Devin's accept-edits ask for every push and most commands, which relay
  * would only wave through.
  */
-const working = (agent = "claude") => (agent === "claude" ? "acceptEdits" : "bypassPermissions");
+const working = (agent = "claude") => modes.native(agent, agent === "claude" ? "edits" : "full");
 
 /** Policy categories that write as you: Slack and the other chat writes (chat), Linear and issues (tickets), docs. Outside Bypass they always ask: relay allows tickets and docs with the exact payload logged; a chat write always waits for you, on its card. */
 const HARD = new Set(["chat", "tickets", "docs"]);

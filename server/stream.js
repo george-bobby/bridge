@@ -14,6 +14,8 @@ const plan = require("./plan");
 const projects = require("./projects");
 const env = require("./env");
 const store = require("./store");
+const modes = require("./modes");
+const agents = require("./agents");
 const bus = require("./bus");
 const tasks = require("./tasks");
 const relay = require("./relay");
@@ -698,7 +700,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     // Approve All never takes an outward write.
     const project = job.project ? projects.get(job.project) : null;
     const on = covered(runId, job.project);
-    const bypass = job.permissionMode === "bypassPermissions";
+    const bypass = modes.full(job.permissionMode);
     const verdict = NOT_PERMISSION.has(tool) ? null : policyVerdict(runId, job, tool, input, { project, on, bypass });
     job.asks.get(askId).routine = relay.routine({ tool, input, verdict, requiresUser: ask.requiresUser, reason: ask.reason });
     const auto = relay.live(on, { tool, input, verdict, bypass, requiresUser: ask.requiresUser, reason: ask.reason, detail }, { user: env.slackUserName });
@@ -1105,6 +1107,16 @@ function wire(child, runId, msgId, kind, gate = null) {
       s.read = true;
       if (s.i >= 0) steerAt(s, "unread");
       giveBack(s);
+      return;
+    }
+    // The agent changed its own mode mid-turn (Cursor's switchMode, Devin's current_mode_update).
+    if (ev.type === "system" && ev.subtype === "mode_changed") {
+      const agent = (owner && owner.agent) || "claude";
+      const chat = (owner && owner.permissionMode) || "";
+      const name = (id) => ({ agent: "Agent", debug: "Debug" })[id] || modes.nameOf(agent, id);
+      const unplanned = ev.from === "plan" && chat === "plan";
+      const text = `${agents.AGENTS[agent].label} switched itself from ${name(ev.from)} to ${name(ev.to)}${unplanned ? " without an approved plan" : ""}; its next turn starts in ${modes.nameOf(agent, chat)} again`;
+      addStep({ kind: "mode", text, ...(unplanned ? { warn: true } : {}) });
       return;
     }
     if (ev.type === "system" && ev.subtype === "background_tasks_changed") {

@@ -15,7 +15,7 @@ const { ROOT, tmp, DATA, REPO, ENV, git, api, cliAs, waitFor, meta, statusIs, id
 test("spawn pins a worker to the model named for its agent, every turn on, and refuses one the agent doesn't list", async () => {
   const spawned = (r) => r.out.split(/\s+/)[0];
   // All four started at once, each checked once it has reported.
-  const devin = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "on swe max", "--brief", "stub:report=ready-for-review", "--agent", "devin", "--agent-model", "swe-2-1-max", "--mode", "bypassPermissions");
+  const devin = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "on swe max", "--brief", "stub:report=ready-for-review", "--agent", "devin", "--agent-model", "swe-2-1-max", "--mode", "full");
   assert.equal(devin.code, 0, devin.err);
   const codex = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "on luna", "--brief", "stub:report=ready-for-review", "--agent", "codex", "--agent-model", "gpt-6-luna", "--effort", "max");
   assert.equal(codex.code, 0, codex.err);
@@ -85,7 +85,7 @@ test("every chat runs in its model's largest window (Claude's [1m], Codex's long
   const big = await spawnTask("claude in 1M", "stub:report=ready-for-review");
   const small = await spawnTask("claude in 200k", "stub:report=ready-for-review", { opts: { window: "standard" } });
   const codex = await spawnTask("codex long", "stub:report=ready-for-review", { opts: { agent: "codex", agentModel: "gpt-5" } });
-  const devin = await spawnTask("devin 1M", "stub:report=ready-for-review", { opts: { agent: "devin", agentModel: "glm-5.2", permissionMode: "bypassPermissions" } });
+  const devin = await spawnTask("devin 1M", "stub:report=ready-for-review", { opts: { agent: "devin", agentModel: "glm-5.2", permissionMode: "bypass" } });
   for (const t of [big, small, codex, devin]) await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, t.taskId);
   const flag = (argv, f) => argv[argv.indexOf(f) + 1];
   const [b] = argvOf(big.taskId);
@@ -104,7 +104,7 @@ test("the meter's reading arrives mid-turn: each Cursor call's prompt in its lis
   await api("GET", "/api/agents"); // the catalog, as the app fetches it when it connects
   const { deltas, stop } = await collectDeltas();
   try {
-    const cu = await spawnTask("cursor calls", "stub:calls=3\nstub:report=ready-for-review", { opts: { agent: "cursor", agentModel: "claude-opus-5-5-medium", permissionMode: "bypassPermissions" } });
+    const cu = await spawnTask("cursor calls", "stub:calls=3\nstub:report=ready-for-review", { opts: { agent: "cursor", agentModel: "claude-opus-5-5-medium", permissionMode: "run-everything" } });
     const cl = await spawnTask("claude standard", "stub:wait=30\nstub:report=ready-for-review", { opts: { window: "standard" } });
     await waitFor(async () => ((await replies(cl.taskId)).at(-1) || {}).state === "running", 10000, "Claude's turn to start");
     assert.equal((await replies(cl.taskId)).at(-1).contextWindow, 200000, "Claude's window before its result says it");
