@@ -1076,10 +1076,11 @@ function startTask(runId, { config, note = "" }) {
 /**
  * Answer a pending prompt.
  *
- * `decision` is `{behavior: "allow"|"deny", message?, answers?}` — `answers`
+ * `decision` is `{behavior: "allow"|"deny", message?, answers?, text?}` — `answers`
  * being the AskUserQuestion map of question text to the option you picked,
  * which is folded into the tool's input rather than sent alongside it (that is
- * how the CLI expects the answer: as an amended call, not as a reply).
+ * how the CLI expects the answer: as an amended call, not as a reply); `text`
+ * a message the call would send, as you edited it (asks.message).
  *
  * Deliberately keyed by askId as well as runId. The app can be a few
  * hundred ms behind — a stale window clicking Allow on the question *before* the
@@ -1105,6 +1106,8 @@ function answerAsk(runId, askId, decision) {
     answers,
     always: behavior === "allow" && decision.always === true,
     message: String((decision && decision.message) || "").slice(0, 2000),
+    // A message it would send, as you edited it (stream.js settle).
+    ...(behavior === "allow" && typeof decision.text === "string" ? { text: decision.text.slice(0, 40000) } : {}),
   });
   return { ok: true, behavior };
 }

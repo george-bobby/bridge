@@ -154,6 +154,24 @@ test("a permission card is answered from the page, with the CSRF token, and logg
   assert.ok(events.includes("Windows Firefox: allowed Bash: gh issue create --title stub"), events.join("\n"));
 });
 
+test("a Slack post's card shows its text in a box to edit; Send sends the box, its line breaks as the agent's", async () => {
+  const t = await api("POST", "/api/tasks", { repo: REPO, title: "slack post", brief: "stub:ask=slack\nstub:report=ready-for-review", mode: "acceptEdits" });
+  assert.equal(t.ok, true, t.error);
+  const html = await waitFor(async () => {
+    const r = await page("/m", { cookie });
+    return r.text.includes("Shipped the export fix") && r.text;
+  }, 10000, "the card");
+  assert.match(html, /<h2>Send to C123, in a thread\?<\/h2>/);
+  assert.match(html, /<textarea name="text" rows="6">Shipped the export fix<\/textarea>/);
+  const form = { csrf: field(html, "csrf"), run: field(html, "run"), ask: field(html, "ask"), back: "/m", behavior: "allow" };
+  assert.match(decodeURIComponent((await page("/m/answer", { method: "POST", cookie, form: { ...form, text: " " } })).headers.location), /The message is empty/);
+  const ok = await page("/m/answer", { method: "POST", cookie, form: { ...form, text: "Shipped it.\r\nThanks all" } });
+  assert.equal(ok.headers.location, "/m?said=Sent%20as%20you%20edited%20it");
+  await waitFor(async () => JSON.stringify((await api("GET", `/api/runs/${t.taskId}`)).run.messages).includes('sent: \\"Shipped it.\\\\nThanks all\\"'), 15000, "the edit reached the worker");
+  const events = (await api("GET", "/api/catchup?since=1h")).events.filter((e) => e.name === "mobile").map((e) => e.text);
+  assert.ok(events.includes("Windows Firefox: sent the message to C123, edited"), events.join("\n"));
+});
+
 test("an Inbox question is answered with an option and words; the worker hears both", async () => {
   const t = await api("POST", "/api/tasks", { repo: REPO, title: "rate limit", brief: "stub:report=needs-input\nstub:question=Which rate limit?\\nA) Per user (recommended)\\nB) Per IP" });
   const html = await waitFor(async () => {

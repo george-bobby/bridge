@@ -431,6 +431,15 @@ function answer(form, device) {
   }
   const how = String(form.get("behavior") || "");
   const allow = how === "allow" || how === "always";
+  // A form sends a textarea's line breaks as CRLF: back to the agent's own.
+  const text = ask.message && allow ? String(form.get("text") || "").replace(/\r\n?/g, "\n") : "";
+  if (ask.message && allow && !text.trim()) throw new Error("The message is empty: write it, or Deny.");
+  if (ask.message && allow) {
+    const edited = text !== ask.message.text;
+    jobs.answerAsk(runId, askId, { behavior: "allow", text });
+    record(runId, device, `sent the message to ${ask.message.name || ask.message.to}${edited ? ", edited" : ""}`);
+    return edited ? "Sent as you edited it" : "Sent";
+  }
   jobs.answerAsk(runId, askId, { behavior: allow ? "allow" : "deny", always: how === "always" && ask.always, message: allow ? "" : note });
   if (ask.tool === "ExitPlanMode") {
     record(runId, device, allow ? "approved the plan" : `sent the plan back${note ? `: ${note}` : ""}`);
@@ -665,7 +674,18 @@ function form(ctx, action, fields, inner) {
   return `<form method="post" action="${action}">${Object.entries(hidden).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join("")}${inner}</form>`;
 }
 
+/** A message the session would send: whom to, and its text in a box to edit before Send. */
+function messageCard(p, ctx) {
+  const m = p.message;
+  const to = `${m.name || m.to}${m.thread ? ", in a thread" : ""}`;
+  const buttons = button("Deny", { name: "behavior", value: "deny", tone: "danger" }) + button("Send", { name: "behavior", value: "allow", tone: "primary" });
+  return `<section class="card hot">${top("Message", "orange", p.title, p.runId, p.askedAt)}
+<h2>Send to ${esc(to)}?</h2>
+${form(ctx, "/m/answer", { run: p.runId, ask: p.askId }, `<textarea name="text" rows="6">${esc(m.text)}</textarea><p class="hint">Edit it here: Send sends what the box holds. Deny sends nothing.</p>${note("Why not (optional, with Deny)")}<div class="row">${buttons}</div>`)}${sub(openChat(ctx.chat ? "" : p.runId))}</section>`;
+}
+
 function permissionCard(p, ctx) {
+  if (p.message) return messageCard(p, ctx);
   const hint = p.always ? "Allow runs it once; Always allow also trusts the rules the agent proposed for calls like it." : "Allow runs it once.";
   const buttons = [button("Deny", { name: "behavior", value: "deny", tone: "danger" }), p.always ? button("Always allow", { name: "behavior", value: "always" }) : "", button("Allow", { name: "behavior", value: "allow", tone: "primary" })].join("");
   return `<section class="card hot">${top("Permission", "orange", p.title, p.runId, p.askedAt)}

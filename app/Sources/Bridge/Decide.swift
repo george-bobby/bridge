@@ -803,3 +803,154 @@ struct AskRecord: View {
         }
     }
 }
+
+// MARK: - A message to send
+
+/// Slack's mrkdwn as the Markdown `MarkdownText` renders: `*bold*`, `_italic_`,
+/// `~strike~`, `<url|label>` links, `<@U1>` and `<#C1|name>` mentions, • bullets.
+/// Markdown the agent wrote (`**bold**`, `[label](url)`) is left as it is.
+enum Mrkdwn {
+    static let rules: [(String, String)] = [
+        (#"<(https?://[^|>]+)\|([^>]+)>"#, "[$2]($1)"),
+        (#"<(https?://[^>]+)>"#, "$1"),
+        (#"<#[A-Z0-9]+\|([^>]+)>"#, "#$1"),
+        (#"<@[A-Z0-9]+\|([^>]+)>"#, "@$1"),
+        (#"<@([A-Z0-9]+)>"#, "@$1"),
+        (#"<!(here|channel|everyone)[^>]*>"#, "@$1"),
+        (#"(?<![*\w])\*(?![\s*])([^*\n]+?)(?<!\s)\*(?![*\w])"#, "**$1**"),
+        (#"(?<![_\w])_(?!\s)([^_\n]+?)(?<!\s)_(?![_\w])"#, "*$1*"),
+        (#"(?<![~\w])~(?![\s~])([^~\n]+?)(?<!\s)~(?![~\w])"#, "~~$1~~"),
+        (#"(?m)^(\s*)•\s+"#, "$1- "),
+    ]
+
+    static func markdown(_ s: String) -> String {
+        var t = s
+        for (p, r) in rules { t = t.replacingOccurrences(of: p, with: r, options: .regularExpression) }
+        return t.replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">").replacingOccurrences(of: "&amp;", with: "&")
+    }
+}
+
+/// ⌘↩ while `on`, ahead of the window's own ⌘↩ (a chat composer's send).
+final class CommandReturn: ObservableObject {
+    var on = false
+    var act: () -> Void = {}
+    private var monitor: Any?
+
+    func start() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            guard let self, self.on, e.keyCode == 36 || e.keyCode == 76, e.modifierFlags.intersection([.command, .option, .shift, .control]) == .command else { return e }
+            self.act()
+            return nil
+        }
+    }
+
+    func stop() {
+        if let m = monitor { NSEvent.removeMonitor(m) }
+        monitor = nil
+    }
+}
+
+/// A message a session would send (server/asks.js `message`): whom it goes
+/// to and its text as Slack shows it. Edit turns the text into a field
+/// prefilled with it; Send sends what the card holds (⌘↩ in the field), and
+/// Deny sends nothing, with `note` as why when the card has one.
+struct MessageApproval: View {
+    let message: JSON
+    /// ⇧⌘↩ sends too: the chat's own card.
+    var keys = false
+    var note: Binding<String>? = nil
+    let reply: (_ behavior: String, _ text: String?) -> Void
+    @StateObject private var editing = Box(false)
+    @StateObject private var draft = Box("")
+    @StateObject private var commandReturn = CommandReturn()
+    @FocusState private var focused: Bool
+
+    var empty: Bool { editing.v && draft.v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10.z) {
+            MessageTo(message: message)
+            if editing.v { field } else { MessageText(text: message["text"].string) }
+            buttons
+        }
+        .onAppear {
+            commandReturn.act = { [editing, draft, reply] in
+                guard editing.v, !draft.v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                reply("allow", draft.v)
+            }
+            commandReturn.start()
+            // `BRIDGE_SNAPSHOT_MESSAGE=<text>`: every message card opens in Edit with that text, for snapshots.
+            if let t = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_MESSAGE"] {
+                draft.v = t.replacingOccurrences(of: "\\n", with: "\n")
+                editing.v = true
+            }
+        }
+        .onDisappear { commandReturn.stop() }
+        .onChange(of: focused) { commandReturn.on = focused }
+    }
+
+    var field: some View {
+        TextEditor(text: $draft.v)
+            .font(T.ui(13)).scrollContentBackground(.hidden).scrollIndicators(.never)
+            .focused($focused)
+            .padding(.horizontal, 5.z).padding(.vertical, 7.z)
+            .frame(height: 140.z)
+            .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.panel))
+            .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(focused ? T.focus : T.line, lineWidth: 1))
+            .accessibilityLabel("The message")
+    }
+
+    var buttons: some View {
+        HStack(spacing: 8.z) {
+            if let note { LField(placeholder: "Why not (optional, with Deny)", text: note) } else { Spacer(minLength: 0) }
+            if editing.v {
+                Button("Cancel") { editing.v = false }.buttonStyle(LButton(.ghost)).help("Back to the message as the session wrote it")
+            } else {
+                Button("Edit") { edit() }.buttonStyle(LButton()).help("Change the message before it goes")
+            }
+            Button("Deny") { reply("deny", nil) }.buttonStyle(LButton(.danger)).help("Don't send it")
+            send
+        }
+    }
+
+    @ViewBuilder var send: some View {
+        let b = Button("Send") { reply("allow", editing.v ? draft.v : nil) }
+            .buttonStyle(LButton(.primary)).disabled(empty)
+            .help(editing.v ? "Send it as you edited it (⌘↩)" : "Send it as it is")
+        if keys { b.keyboardShortcut(.return, modifiers: [.command, .shift]) } else { b }
+    }
+
+    func edit() {
+        draft.v = message["text"].string
+        editing.v = true
+        DispatchQueue.main.async { focused = true }
+    }
+}
+
+/// Whom a message goes to: the name Slack gave (the id until then, and in its tooltip), and whether it's a thread reply.
+struct MessageTo: View {
+    let message: JSON
+    var body: some View {
+        HStack(spacing: 6.z) {
+            Text("To").font(T.ui(12)).foregroundStyle(T.text3)
+            Text(message["name"].nonEmpty ?? message["to"].string).font(T.ui(12.5, .semibold)).foregroundStyle(T.text)
+                .lineLimit(1).truncationMode(.middle)
+            if message["thread"].nonEmpty != nil { Text("in a thread").font(T.ui(12)).foregroundStyle(T.text3) }
+            Spacer(minLength: 0)
+        }
+        .help(message["to"].string)
+    }
+}
+
+/// A message's text as Slack shows it, in a scroll of its own past a screenful.
+struct MessageText: View {
+    let text: String
+    var body: some View {
+        ScrollView { MarkdownText(text: Mrkdwn.markdown(text), size: 13).padding(10.z).frame(maxWidth: .infinity, alignment: .leading) }
+            .frame(maxHeight: 280.z)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.panel))
+            .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(T.line, lineWidth: 1))
+    }
+}

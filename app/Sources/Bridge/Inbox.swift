@@ -291,10 +291,12 @@ struct PermissionRow: View {
     let p: JSON
     @StateObject private var busy = Box(false)
 
+    /// A message it would send (server/asks.js `message`): read, edited and sent from the card.
+    var sends: Bool { !p["message"].isNull }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14.z) {
-            summary
-            controls
+            if sends { message } else { summary; controls }
         }
         .padding(18.z)
         .background(RoundedRectangle(cornerRadius: 12.z, style: .continuous).fill(T.raised.opacity(0.45)))
@@ -303,14 +305,29 @@ struct PermissionRow: View {
         .disabled(busy.v)
     }
 
+    var head: some View {
+        HStack(spacing: 8.z) {
+            Chip(text: sends ? "Message" : "Permission", icon: sends ? "paperplane.fill" : "lock.open.fill", tint: T.orange)
+            Text(p["title"].nonEmpty ?? p["runId"].string).font(T.ui(12.5, .medium)).foregroundStyle(T.text2).lineLimit(1)
+            Spacer()
+            Text(Fmt.ago(p["askedAt"].double)).font(T.ui(11.5)).foregroundStyle(T.text3)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { model.open(p["runId"].string) }
+        .help("Open the session")
+    }
+
+    var message: some View {
+        VStack(alignment: .leading, spacing: 10.z) {
+            head
+            Text("Send this message?").font(T.ui(14, .semibold)).foregroundStyle(T.text)
+            MessageApproval(message: p["message"]) { behavior, text in reply(behavior, text: text) }
+        }
+    }
+
     var summary: some View {
         VStack(alignment: .leading, spacing: 8.z) {
-            HStack(spacing: 8.z) {
-                Chip(text: "Permission", icon: "lock.open.fill", tint: T.orange)
-                Text(p["title"].nonEmpty ?? p["runId"].string).font(T.ui(12.5, .medium)).foregroundStyle(T.text2).lineLimit(1)
-                Spacer()
-                Text(Fmt.ago(p["askedAt"].double)).font(T.ui(11.5)).foregroundStyle(T.text3)
-            }
+            head
             Text("Allow \(p["display"].nonEmpty ?? p["tool"].string)?").font(T.ui(14, .semibold)).foregroundStyle(T.text)
             RichText(plain: p["command"].nonEmpty ?? p["summary"].string, font: .monospacedSystemFont(ofSize: 11.5, weight: .regular), color: NT.text)
                 .padding(10.z).frame(maxWidth: .infinity, alignment: .leading)
@@ -334,9 +351,9 @@ struct PermissionRow: View {
         }
     }
 
-    func reply(_ behavior: String, always: Bool = false) {
+    func reply(_ behavior: String, always: Bool = false, text: String? = nil) {
         busy.v = true
-        Task { await model.answer(run: p["runId"].string, askId: p["askId"].string, behavior: behavior, always: always); busy.v = false }
+        Task { await model.answer(run: p["runId"].string, askId: p["askId"].string, behavior: behavior, always: always, text: text); busy.v = false }
     }
 }
 

@@ -116,7 +116,7 @@ function liveAsks() {
     for (const [askId, e] of j.asks || []) {
       if (!e.ask || e.auto) continue;
       const a = e.ask;
-      out.push({ runId, askId, tool: a.tool, display: a.display, detail: a.detail, description: a.description, reason: a.reason, blockedPath: a.blockedPath, command: commandOf(e.input), summary: askSummary(a), askedAt: a.askedAt, always: a.suggestions.length > 0, routine: !!e.routine, questions: a.questions, plan: a.plan });
+      out.push({ runId, askId, tool: a.tool, display: a.display, detail: a.detail, description: a.description, reason: a.reason, blockedPath: a.blockedPath, command: commandOf(e.input), summary: askSummary(a), askedAt: a.askedAt, always: a.suggestions.length > 0, routine: !!e.routine, questions: a.questions, plan: a.plan, ...(a.message ? { message: a.message } : {}) });
     }
   }
   return out.sort((x, y) => x.askedAt - y.askedAt);
