@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 /**
  * A fake `paseo` CLI for the Connect tests (BRIDGE_PASEO): a daemon per home
- * (`--home`, else your own), each with a config, a relay, one plugin slot and
- * its agents, kept in $FAKE_PASEO_STATE. Every call is appended to
- * $FAKE_PASEO_LOG; a PASEO_* variable reaching it is an error.
+ * (`--home`, else your own), each with a config, a relay, one plugin slot,
+ * its agents and the version it started on, kept in $FAKE_PASEO_STATE (the
+ * CLI's own version is its `cli`, 0.17.5 unless set; `failReload` makes a
+ * reload fail as a plugin that never initializes does). Every call is
+ * appended to $FAKE_PASEO_LOG; a PASEO_* variable reaching it is an error.
+ * While $FAKE_PASEO_GATE names a missing file, a plugin reload waits for it.
  */
 const fs = require("fs");
 const path = require("path");
@@ -17,6 +20,7 @@ const file = process.env.FAKE_PASEO_STATE;
 const all = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
 const key = homeDir || "own";
 const state = (all[key] ||= { running: !homeDir, relay: false, plugin: null, agents: [] });
+const cliVersion = all.cli || "0.17.5";
 const save = () => fs.writeFileSync(file, JSON.stringify(all));
 const out = (o) => process.stdout.write(JSON.stringify(o));
 fs.appendFileSync(process.env.FAKE_PASEO_LOG, JSON.stringify({ home: homeDir ? "bridge" : "own", args: a }) + "\n");
@@ -26,7 +30,9 @@ if (Object.keys(process.env).some((k) => k.startsWith("PASEO_"))) {
   process.exit(2);
 }
 
-if (has("daemon", "config", "set")) {
+if (has("--version")) {
+  process.stdout.write(`${cliVersion}\n`);
+} else if (has("daemon", "config", "set")) {
   fs.mkdirSync(homeDir, { recursive: true });
   const cfg = path.join(homeDir, "config.json");
   const c = fs.existsSync(cfg) ? JSON.parse(fs.readFileSync(cfg, "utf8")) : {};
@@ -41,6 +47,7 @@ if (has("daemon", "config", "set")) {
   if (a[3] === "daemon.relay.enabled") state.relay = a[4] === "true";
   save();
 } else if (has("daemon", "start", "--json")) {
+  if (!state.running) state.version = cliVersion;
   state.running = true;
   save();
   out({ action: "started" });
@@ -49,7 +56,7 @@ if (has("daemon", "config", "set")) {
   save();
   out({ action: "stopped" });
 } else if (has("daemon", "status", "--json")) {
-  out({ localDaemon: state.running ? "running" : "stopped", daemonVersion: "0.17.5", relay: { enabled: state.relay } });
+  out({ localDaemon: state.running ? "running" : "stopped", daemonVersion: state.running ? state.version || cliVersion : undefined, relay: { enabled: state.relay } });
 } else if (has("plugin", "ls", "--json")) {
   out(state.plugin ? [{ id: "bridge", path: state.plugin, enabled: true, status: "running", error: null }] : []);
 } else if (has("plugin", "install")) {
@@ -61,6 +68,12 @@ if (has("daemon", "config", "set")) {
   save();
 } else if (has("plugin", "reload", "bridge") || has("plugin", "remove", "bridge")) {
   if (!state.plugin) process.exit(1);
+  const gate = process.env.FAKE_PASEO_GATE;
+  while (a[1] === "reload" && gate && !fs.existsSync(gate)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  if (a[1] === "reload" && all.failReload) {
+    process.stderr.write("Error: Request failed: Plugin bridge did not initialize\n");
+    process.exit(1);
+  }
   if (a[1] === "remove") state.plugin = null;
   save();
 } else if (has("ls", "-a", "--json")) {

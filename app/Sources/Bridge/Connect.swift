@@ -8,7 +8,9 @@ import SwiftUI
 // Paseo chat; a phone pairs with it over Paseo's end-to-end encrypted relay by
 // scanning the QR code in `PairSheet`. The phone remote has its own switch
 // (`ConnectStore.phoneOn`, `/api/paseo/enabled`): off stops the daemon (and
-// the plugin with it) and stays off across restarts. The server side is
+// the plugin with it) and stays off across restarts. On and Set up only start
+// the server's setup, which takes minutes: the page reads `/api/paseo` every
+// beat while it runs (`AppModel.pollEvery`) and says how it ended. The server side is
 // server/paseo.js. Below it, the browser Inbox (server/mobile.js): a small
 // web page on your Wi-Fi for any browser, paired with a one-time code.
 
@@ -23,11 +25,16 @@ final class ConnectStore: ObservableObject {
     static let shared = ConnectStore()
     @Published var status: JSON = .null
     @Published var loaded = false
-    @Published var settingUp = false
 
     var cli: Bool { status["cli"].bool }
+    /// The server's setup (the switch turned on, Set up, Repair) is still running.
+    var working: Bool { status["working"].bool }
+    /// Why the last setup stopped, in Paseo's words.
+    var failed: String { status["failed"].string }
     var setUp: Bool { status["host"]["setUp"].bool }
     var running: Bool { status["host"]["running"].bool }
+    /// Paseo updated itself under the running daemon: it can't start the plugin until restarted.
+    var stale: Bool { status["host"]["stale"].bool }
     var version: String { status["host"]["version"].string }
     var port: Int { status["host"]["port"].int }
     var relay: Bool { status["relay"].bool }
@@ -53,10 +60,20 @@ final class ConnectStore: ObservableObject {
     var addresses: [String] { mobile["addresses"].array.map(\.string) }
     var devices: [JSON] { mobile["devices"].array }
 
-    func load() async {
+    func load(_ model: AppModel? = nil) async {
         if let m = try? await API.get("/api/mobile") { mobile = m }
-        if let s = try? await API.get("/api/paseo") { status = s }
+        await loadPaseo(model)
         loaded = true
+    }
+
+    /// `/api/paseo`, saying how a setup ended once it has.
+    func loadPaseo(_ model: AppModel? = nil) async {
+        let was = working
+        guard let s = try? await API.get("/api/paseo") else { return }
+        status = s
+        guard was, !working, let model else { return }
+        if !failed.isEmpty { model.say("Bridge's host didn't start: \(failed)", bad: true) }
+        else { model.say(ready ? "Bridge's host is running: pair your phone next" : "Bridge's host is set up but its plugin isn't running yet", bad: !ready) }
     }
 
     func setMobile(_ on: Bool, _ model: AppModel) async {
@@ -101,7 +118,7 @@ final class ConnectStore: ObservableObject {
 
     /// Turns the phone remote on or off: off really stops Bridge's daemon
     /// (and its plugin's polling, listeners and timers with it), and stays
-    /// off across restarts; on brings it back, as `setup` does.
+    /// off across restarts; on starts the server's setup and answers at once.
     func setPhone(_ on: Bool, _ model: AppModel) async {
         togglingPhone = true
         do {
@@ -112,16 +129,13 @@ final class ConnectStore: ObservableObject {
         togglingPhone = false
     }
 
-    /// Sets up Bridge's host, or repairs it: daemon, relay and plugin.
+    /// Starts setting up Bridge's host, or repairing it: daemon, relay and plugin.
     func setup(_ model: AppModel) async {
-        settingUp = true
         do {
-            status = try await API.request("POST", "/api/paseo/setup", [:], timeout: 300)
-            model.say(ready ? "Bridge's host is running: pair your phone next" : "Bridge's host is set up but its plugin isn't running yet")
+            status = try await API.post("/api/paseo/setup")
         } catch {
             model.say(error.localizedDescription, bad: true)
         }
-        settingUp = false
     }
 }
 
@@ -162,7 +176,7 @@ struct ConnectSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Color.clear.frame(height: 0).task { await store.load() }.onReload { _ in await store.load() }
+            Color.clear.frame(height: 0).task { await store.load(model) }.onReload { _ in await store.load(model) }
             phone
             browser
         }
@@ -200,7 +214,11 @@ struct ConnectSettings: View {
     }
 
     var phoneDetail: String {
-        !store.loaded ? "" : store.phoneOn ? "Runs Bridge’s own Paseo daemon and plugin on this Mac" : "Off: Bridge’s Paseo daemon and plugin aren’t running"
+        if !store.loaded { return "" }
+        if !store.phoneOn { return "Off: Bridge’s Paseo daemon and plugin aren’t running" }
+        if store.working { return "Starting Bridge’s Paseo daemon and plugin: this can take a few minutes" }
+        if !store.failed.isEmpty { return "Didn’t start: \(store.failed)" }
+        return "Runs Bridge’s own Paseo daemon and plugin on this Mac"
     }
 
     @ViewBuilder var phoneSwitch: some View {
@@ -208,6 +226,7 @@ struct ConnectSettings: View {
             ProgressView().controlSize(.small.z)
         } else {
             SToggle(on: Binding(get: { store.phoneOn }, set: { v in Task { await store.setPhone(v, model) } }))
+                .disabled(store.working)
         }
     }
 
@@ -280,10 +299,17 @@ struct ConnectSettings: View {
     @ViewBuilder var hostStatus: some View {
         if !store.loaded {
             Chip(text: "Checking…")
-        } else if store.settingUp {
+        } else if store.working {
             HStack(spacing: 8.z) {
                 ProgressView().controlSize(.small.z)
                 Text("Setting up…").font(T.ui(12)).foregroundStyle(T.text2)
+            }
+        } else if store.running && store.stale {
+            HStack(spacing: 8.z) {
+                Chip(text: "Outdated", dot: T.orange)
+                Button("Restart") { Task { await store.setup(model) } }
+                    .buttonStyle(LButton())
+                    .help("Paseo updated itself while Bridge's host kept running \(store.version): a restart moves it to the new version")
             }
         } else if store.running {
             VStack(alignment: .trailing, spacing: 3.z) {
@@ -306,13 +332,15 @@ struct ConnectSettings: View {
         case "running" where !store.pluginHere: return "Installed from another folder; this checkout's keeps it up to date with Bridge"
         case "disabled": return "Turned off in Bridge's host"
         case "missing", "running", "": return "Shows each Bridge chat in Paseo and sends your replies back"
-        default: return store.pluginError.isEmpty ? "Paseo couldn't start it" : store.pluginError
+        default:
+            if store.stale { return "Paseo updated itself under Bridge’s host, which can’t start the plugin until it restarts: Repair does that" }
+            return store.pluginError.isEmpty ? "Paseo couldn’t start it: Repair tries again" : "Paseo couldn’t start it (\(store.pluginError)): Repair tries again"
         }
     }
 
     @ViewBuilder var pluginStatus: some View {
-        if !store.loaded || store.settingUp {
-            Chip(text: store.settingUp ? "Waiting…" : "Checking…")
+        if !store.loaded || store.working {
+            Chip(text: store.working ? "Waiting…" : "Checking…")
         } else if store.plugin == "running" && store.pluginHere {
             Chip(text: "Running", dot: T.green)
         } else if !store.running {

@@ -24,7 +24,7 @@ extension AppModel {
                 self.serverError = ""
                 Task { await self.loadAll() }
                 // A restart sends no `mobile` event: Settings › Remote reads the browser Inbox again.
-                Task { await ConnectStore.shared.load() }
+                Task { await ConnectStore.shared.load(self) }
             } else if !self.startedServer && Date().timeIntervalSince(self.lastStartAttempt) > 15 {
                 self.startedServer = true
                 self.lastStartAttempt = Date()
@@ -52,16 +52,17 @@ extension AppModel {
 
     /// Seconds between reads of each feed while Bridge is on screen: about each
     /// one's server cache, longer for what changes slowly or costs CLI runs.
-    static let pollEvery: [String: Double] = ["ports": 15, "pulls": 60, "linear": 120, "vercel": 60, "incidents": 60, "datadog": 120, "granola": 300, "modal": 180, "aws": 300, "slack": 120, "usage": 240, "health": 30]
+    static let pollEvery: [String: Double] = ["ports": 15, "pulls": 60, "linear": 120, "vercel": 60, "incidents": 60, "datadog": 120, "granola": 300, "modal": 180, "aws": 300, "slack": 120, "usage": 240, "health": 30, "paseo": 5]
 
     /// Feeds with a loader of their own, not `/api/sources/<feed>`.
-    static let ownLoaders: Set<String> = ["slack", "usage", "health"]
+    static let ownLoaders: Set<String> = ["slack", "usage", "health", "paseo"]
 
-    /// GitHub and Linear always (every session's column reads them), Settings › Health while it's open, the other sources while they're in the sidebar.
+    /// GitHub and Linear always (every session's column reads them), Settings › Health while it's open, Bridge's Paseo host while it's being set up, the other sources while they're in the sidebar.
     private func polled(_ feed: String) -> Bool {
         switch feed {
         case "ports", "pulls", "linear", "usage": return true
         case "health": return route == .settings && settingsPane == SettingsPane.health.rawValue
+        case "paseo": return ConnectStore.shared.working
         default: return SourceKind(rawValue: feed).map(sourceShown) ?? false
         }
     }
@@ -92,6 +93,7 @@ extension AppModel {
                 case "slack": await loadSlack(quiet: true)
                 case "usage": await loadUsage()
                 case "health": await loadHealth()
+                case "paseo": await ConnectStore.shared.loadPaseo(self)
                 default: await load(feed)
                 }
             }

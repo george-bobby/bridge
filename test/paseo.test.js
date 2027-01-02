@@ -2,7 +2,8 @@
  * Settings › Remote (server/paseo.js) through the fake paseo (test/paseo.js,
  * BRIDGE_PASEO): Bridge's own host set up in data/paseo with the plugin from
  * this checkout, the plugin moved out of your own Paseo with its agents, a
- * second setup only reloading, and pairing against Bridge's host.
+ * second setup only reloading, pairing against Bridge's host, the switch
+ * answering before its setup ends, and a daemon Paseo updated under restarted.
  */
 const test = require("node:test");
 const assert = require("node:assert");
@@ -27,13 +28,13 @@ Object.assign(process.env, {
 
 const paseo = require("../server/paseo");
 const HOME = path.join(tmp, "data", "paseo");
-const calls = () => fs.readFileSync(process.env.FAKE_PASEO_LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((c) => !(c.args[1] === "ls" || c.args[0] === "ls" || c.args[1] === "status"));
+const calls = () => fs.readFileSync(process.env.FAKE_PASEO_LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((c) => !(c.args[1] === "ls" || c.args[0] === "ls" || c.args[1] === "status" || c.args[0] === "--version"));
 
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 test("before setup: Paseo found, Bridge's host not set up, nothing to pair with", async () => {
   const s = await paseo.status();
-  assert.deepEqual([s.cli, s.host, s.plugin.state], [true, { setUp: false, running: false, version: "", port: 6768 }, "missing"]);
+  assert.deepEqual([s.cli, s.host, s.plugin.state], [true, { setUp: false, running: false, version: "", stale: false, port: 6768 }, "missing"]);
   await assert.rejects(paseo.pair(), /Set up Bridge's host first/);
 });
 
@@ -101,13 +102,51 @@ test("the phone remote is on by default; turning it off stops the daemon and per
   assert.equal((await paseo.status()).host.running, false);
 });
 
-test("turning the phone remote back on starts the daemon and reloads the plugin", async () => {
+test("turning the phone remote back on answers at once, then starts the daemon and reloads the plugin", async () => {
   const store = require("../server/store");
+  const gate = path.join(tmp, "gate");
+  process.env.FAKE_PASEO_GATE = gate;
   fs.writeFileSync(process.env.FAKE_PASEO_LOG, "");
-  const s = await paseo.setEnabled(true);
-  assert.deepEqual([s.enabled, s.host.running, s.plugin.state], [true, true, "running"]);
-  assert.deepEqual(calls().map((c) => `${c.home}: ${c.args.join(" ")}`), ["bridge: daemon start --json", "bridge: plugin reload bridge"]);
-  assert.equal(store.readConfig().harness.paseoEnabled, true, "back to the default");
+  try {
+    // The reload is held until the gate opens, so the switch's answer can't have waited for it.
+    const s = await paseo.setEnabled(true);
+    assert.deepEqual([s.enabled, s.working, s.failed], [true, true, ""]);
+    assert.equal(store.readConfig().harness.paseoEnabled, true, "back to the default");
+    assert.equal((await paseo.begin()).working, true, "a second press joins the setup under way");
+    fs.writeFileSync(gate, "");
+    await paseo.idle();
+  } finally {
+    delete process.env.FAKE_PASEO_GATE;
+  }
+  const s = await paseo.status();
+  assert.deepEqual([s.working, s.failed, s.host.running, s.plugin.state], [false, "", true, "running"]);
+  assert.deepEqual(calls().map((c) => `${c.home}: ${c.args.join(" ")}`), ["bridge: daemon start --json", "bridge: plugin reload bridge"], "one setup, not two");
+});
+
+test("a plugin that doesn't start is said in plain words until the next try", async () => {
+  const state = () => JSON.parse(fs.readFileSync(process.env.FAKE_PASEO_STATE, "utf8"));
+  fs.writeFileSync(process.env.FAKE_PASEO_STATE, JSON.stringify({ ...state(), failReload: true }));
+  await paseo.begin();
+  await paseo.idle();
+  assert.deepEqual([(await paseo.status()).working, (await paseo.status()).failed], [false, "Plugin bridge did not initialize"]);
+  fs.writeFileSync(process.env.FAKE_PASEO_STATE, JSON.stringify({ ...state(), failReload: false }));
+  await paseo.begin();
+  await paseo.idle();
+  assert.equal((await paseo.status()).failed, "", "a setup that works clears it");
+});
+
+test("a daemon Paseo was updated under is restarted on the new version", async () => {
+  const state = () => JSON.parse(fs.readFileSync(process.env.FAKE_PASEO_STATE, "utf8"));
+  fs.writeFileSync(process.env.FAKE_PASEO_STATE, JSON.stringify({ ...state(), cli: "0.18.0" }));
+  const before = await paseo.status();
+  assert.deepEqual([before.host.version, before.host.stale], ["0.17.5", true]);
+  fs.writeFileSync(process.env.FAKE_PASEO_LOG, "");
+  const s = await paseo.setup();
+  assert.deepEqual([s.host.version, s.host.stale, s.plugin.state], ["0.18.0", false, "running"]);
+  assert.deepEqual(calls().map((c) => `${c.home}: ${c.args.join(" ")}`), ["bridge: daemon start --json", "bridge: daemon stop --json", "bridge: daemon start --json", "bridge: plugin reload bridge"]);
+  fs.writeFileSync(process.env.FAKE_PASEO_STATE, JSON.stringify({ ...state(), cli: "0.17.5" }));
+  await paseo.setup();
+  assert.equal((await paseo.status()).host.version, "0.17.5", "any other version than the CLI's, not only an older one");
 });
 
 test("without Paseo it says so and refuses to set up", async () => {

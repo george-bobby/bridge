@@ -759,7 +759,7 @@ async function handle(req, res) {
     try {
       const body = req.method === "POST" ? await jsonBody(req) : {};
       if (req.method === "GET" && p === "/api/paseo") return sendJson(res, 200, { ok: true, ...(await paseo.status()) });
-      if (req.method === "POST" && p === "/api/paseo/setup") return sendJson(res, 200, { ok: true, ...(await paseo.setup()) });
+      if (req.method === "POST" && p === "/api/paseo/setup") return sendJson(res, 200, { ok: true, ...(await paseo.begin()) });
       if (req.method === "POST" && p === "/api/paseo/pair") return sendJson(res, 200, { ok: true, ...(await paseo.pair({ relay: body.relay === true })) });
       if (req.method === "POST" && p === "/api/paseo/enabled") return sendJson(res, 200, { ok: true, ...(await paseo.setEnabled(body.enabled === true)) });
       return sendJson(res, 404, { ok: false, error: "not found" });
