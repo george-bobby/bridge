@@ -337,11 +337,12 @@ function actedSince(taskId, meta, info) {
   return (meta.actedAt || 0) > written && !settling(taskId).some((d) => !(info.auto && info.auto.has(d.id)));
 }
 
-/** An OUTCOME the orchestrator already acted on, as one line: which task, its status and TL;DR, its Inbox ids. */
+/** An OUTCOME the orchestrator already acted on, as one line: which task, its status and TL;DR, its PR, how many notes, its Inbox ids. */
 function fold(text) {
   const [head, , said = "", ...rest] = String(text).split("\n");
-  const ids = rest.find((l) => l.startsWith("Inbox: "));
-  return [head, oneLine(said, 200), "already handled: you acted on this worker since", ids].filter(Boolean).join(" · ");
+  const notes = rest.filter((l) => l.startsWith("- ")).length;
+  const keep = rest.filter((l) => l.startsWith("PR: ") || l.startsWith("Inbox: "));
+  return [head, oneLine(said, 200), "already handled: you acted on this worker since", ...keep, notes && `notes: ${notes} (in its report)`].filter(Boolean).join(" · ");
 }
 
 /**
