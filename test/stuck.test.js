@@ -159,6 +159,11 @@ test("hung: an open call whose own processes used no CPU for 15 min; CPU moving,
   assert.equal(shown("h").kind, "hung");
   stuck.commandStopped("h");
   assert.equal(shown("h"), undefined);
+  // A command waiting for a heavy-lane slot (server/lane.js) waits on purpose: never hung or quiet, however long.
+  const lane = (o) => open("l", { toolCpu: cpu(0), last: { name: "Bash", detail: "bin/bridge lane -- npm test" }, ...o });
+  assert.deepEqual(run(90 * MIN, () => lane({ laneWait: true })), []);
+  assert.equal(shown("l"), undefined);
+  assert.deepEqual(run(16 * MIN, () => lane({ laneWait: false })), ["l"], "its slot taken, the command's own CPU counts again");
 });
 
 /* ---------------------------------------------------- against a server */
