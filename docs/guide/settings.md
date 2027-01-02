@@ -77,13 +77,17 @@ Every keyboard shortcut, and a way to change each one. See [Keyboard shortcuts](
 
 ## Health
 
-What went wrong on this Mac, kept only here: nothing is sent anywhere.
+How loaded this Mac is, which chats load it, and what went wrong, kept only here: nothing is sent anywhere.
 
+- **This Mac**: OK, Busy or Strained, with the load averages against your cores (busy from one per core, strained from one and a half on two looks running, or memory pressure at warn), memory pressure and swap, and how much of the CPU in use is Bridge's chats against everything else. While it's strained, a line suggests the worker to stop and has the button for it: Bridge only suggests.
+- **Hold workers while the Mac is strained** (on by default): while Bridge's own workers are what strains the Mac, a worker an orchestrator started waits to start its next turn, up to 20 minutes, and its chat says so. Your own messages, orchestrators and chats you started yourself never wait.
+- **By chat**: each chat with a turn running, with what it's running now, its share of the Mac, memory and process count. Click one to open it. Stop ends its turn; Pause Turns in its ⋯ menu holds its new turns (the orchestrator's and relay's too) until you resume it or write to it yourself. A turn that ended and left a dev server running shows it as leftovers, and Stop Leftovers stops exactly those processes. Other leftovers Bridge stops by itself a minute after the turn ends.
+- **Outside Bridge**: what else uses the CPU, by name, with a hint for Spotlight and backups.
 - **Server errors**: each request that failed, agent that wouldn't start and background job that threw, with how many times it happened and when it last did. Click one for where in Bridge it failed, and Open Session when it was a chat's. Identical errors count as one; keys, tokens and passwords are removed before anything is kept, and request bodies never are.
 - **App crashes**: the crash reports macOS kept for Bridge, newest first, with what happened and the crashed thread's top lines. Click one to see them and to reveal the report in Finder, to attach it to a bug report.
 - **Agents, last 7 days**: for Claude, Codex, Cursor and Devin, the turns that failed, the turns that stopped moving, the usage-limit stops, Bridge's automatic retries and the chats it moved to another agent.
 
-A new kind of error or a new crash also puts one to-do in your Inbox, not one per time it happens. The page keeps itself current while it's open.
+A strain that lasts ten minutes, naming the chat using the most, a new kind of error or a new crash also puts one to-do in your Inbox, not one per time it happens. The page keeps itself current while it's open.
 
 ## Docs
 

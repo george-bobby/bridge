@@ -125,3 +125,94 @@ test("strays: re-parented to launchd during the task's job, in its worktree, and
   // A chat without a worktree of its own: only its tree counts.
   assert.deepEqual(load.strays({ ...e, dir: "" }, sample, cwd, UID), []);
 });
+
+test("status: ok under the cores, busy from the cores or memory pressure at warn, strained only once the strain is on", () => {
+  const at = (load1, pressure = 1, on = false) => load.status({ on, load1, cores: 14, pressure });
+  assert.equal(at(13.9), "ok");
+  assert.equal(at(14), "busy");
+  assert.equal(at(40), "busy", "one look at 40 isn't the two a strain takes");
+  assert.equal(at(3, 2), "busy");
+  assert.equal(at(3, 1, true), "strained");
+});
+
+test("parseSwap: macOS's vm.swapusage and Linux's meminfo, in bytes", () => {
+  assert.deepEqual(load.parseSwap("total = 3072.00M  used = 1798.25M  free = 1273.75M  (encrypted)"), { used: 1798.25 * 2 ** 20, total: 3072 * 2 ** 20 });
+  assert.deepEqual(load.parseSwap("total = 0.00M  used = 0.00M  free = 0.00M"), { used: 0, total: 0 });
+  assert.deepEqual(load.parseSwap("MemTotal:  100 kB\nSwapTotal:   2048 kB\nSwapFree:   1024 kB\n"), { used: 1024 * 1024, total: 2048 * 1024 });
+  assert.deepEqual(load.parseSwap(""), { used: 0, total: 0 });
+});
+
+test("mac: each chat's share of the Mac with its leftovers, Bridge against the rest by name, and whom to stop", () => {
+  const SELF = 4000;
+  const text = [
+    MAC,
+    `  900     1   900  ${UID} S      1.0  60000   0:01.00    02:00:00 /Users/someone/.local/bin/claude`,
+    `  950     1   950  ${UID} S     40.0 400000   1:00.00       30:00 /repo/node_modules/.bin/next-server`,
+    `  960     1   960  ${UID} R     50.0 100000   1:00.00       30:00 /opt/homebrew/bin/python3.12`,
+    `  961     1   961  ${UID} R     50.0 100000   1:00.00       30:00 /opt/homebrew/bin/python3.12`,
+    ` ${SELF}     1  ${SELF}  ${UID} S      3.0  90000   0:10.00    05:00:00 /opt/homebrew/bin/node`,
+  ].join("\n");
+  const procs = load.parse(text, NOW);
+  const owner = load.owners(procs, new Map([[700, "t-a"], [900, "orch"]]));
+  const turns = [{ runId: "t-a", pid: 700, role: "task", tool: "Bash (pytest -n 8)" }, { runId: "orch", pid: 900, role: "orchestrator", tool: "" }];
+  const { byRun, outside } = load.sessions({ procs, owner }, turns);
+  const l = { at: NOW, cores: 4, load1: 7, load5: 5, load15: 3, pressure: 2, swap: { used: 2 ** 30, total: 2 * 2 ** 30 }, memory: 16 * 2 ** 30, procs, owner, byRun, outside, turns, names: new Map([[720, "pytest"]]) };
+  // t-b's turn ended and left its dev server (950) running; 999 is gone since.
+  const kept = new Map([["t-b", [{ pid: 950, start: NOW - 30 * 60_000, comm: "next-server" }, { pid: 999, start: NOW, comm: "gone" }]]]);
+  const m = load.mac(l, { on: true, since: NOW - 60_000, kept, also: ["t-paused"], self: SELF });
+
+  assert.deepEqual(m.chats.map((c) => [c.runId, c.state, c.cores, c.procs, c.leftovers]), [
+    ["t-a", "running", 3.5, 4, 0],
+    ["t-b", "ended", 0.4, 1, 1],
+    ["orch", "running", 0, 1, 0],
+    ["t-paused", "idle", 0, 0, 0],
+  ]);
+  const a = m.chats[0];
+  assert.deepEqual([a.share, a.zombies, a.top, a.tool], [88, 1, "pytest, node, zsh", "Bash (pytest -n 8)"], "352% of 400%; the zombie isn't counted");
+  assert.equal(m.chats[1].leftoverTop, "next-server");
+  // Bridge: t-a 352.5, orch 1, t-b's leftover 40, the server 3 = 396.5 of the 400% in use, all rounded.
+  assert.deepEqual(m.cpu, { bridge: 99, other: 1 });
+  // Outside: the two loose python3.12 (100%) and Spotlight (93.7%), named; launchd and Some App are under a tenth of a core.
+  assert.deepEqual(m.other.map((o) => [o.name, o.count, o.cores]), [["python3.12", 2, 1], ["Spotlight indexing", 1, 0.9]]);
+  assert.match(m.other[1].hint, /Spotlight/);
+  assert.deepEqual([m.status, m.pressure, m.load, m.busyAt, m.strainedAt, m.swap, m.memory], ["strained", "warn", [7, 5, 3], 4, 6, { used: 1, total: 2 }, 16]);
+  assert.deepEqual(m.suggest, { runId: "t-a", action: "stop", share: 88, procs: 4 });
+
+  // Never the orchestrator; a finished chat's leftovers are the suggestion when it's the heaviest worker.
+  const onlyLeft = load.mac({ ...l, turns: [turns[1]] }, { on: true, kept, self: SELF });
+  assert.deepEqual(onlyLeft.suggest, { runId: "t-b", action: "leftovers", share: 10, procs: 1 });
+  assert.equal(load.mac(l, { on: false, kept, self: SELF }).suggest, null, "nothing suggested while not strained");
+  assert.equal(load.mac(l, { on: false, kept, self: SELF }).status, "busy");
+});
+
+test("stop: a chat's leftovers go by exact PID and start time; another process that took a number, or one never attributed, is left alone", async () => {
+  const { spawn } = require("node:child_process");
+  const child = (ms) => spawn(process.execPath, ["-e", `setTimeout(() => {}, ${ms})`], { stdio: "ignore" });
+  const kept = child(60_000);
+  const other = child(60_000);
+  const gone = (c) => new Promise((resolve) => (c.exitCode !== null || c.signalCode ? resolve() : c.once("exit", resolve)));
+  try {
+    // Wait for ps to see both with an elapsed time.
+    await new Promise((r) => setTimeout(r, 1200));
+    const startOf = async (pid) => {
+      const out = require("node:child_process").execFileSync("ps", ["-o", "etime=", "-p", String(pid)], { encoding: "utf8" });
+      return Date.now() - load.seconds(out.trim()) * 1000;
+    };
+    load.kept.set("t-left", [{ pid: kept.pid, start: await startOf(kept.pid), comm: "node" }]);
+    load.kept.set("t-stale", [{ pid: other.pid, start: Date.now() - 3_600_000, comm: "node" }]);
+    assert.deepEqual(load.leftovers("t-none"), []);
+    // A pid whose start doesn't match is another process now: never signalled.
+    assert.deepEqual(await load.stop(load.leftovers("t-stale")), []);
+    assert.equal(other.exitCode, null);
+    assert.equal(other.signalCode, null);
+    assert.deepEqual(await load.stop(load.leftovers("t-left")), [kept.pid]);
+    await gone(kept);
+    assert.equal(kept.signalCode, "SIGTERM");
+    assert.equal(other.signalCode, null, "the process Bridge never attributed keeps running");
+    load.forget("t-left", [kept.pid]);
+    assert.deepEqual(load.leftovers("t-left"), []);
+  } finally {
+    load.kept.clear();
+    for (const c of [kept, other]) if (c.exitCode === null && !c.signalCode) c.kill("SIGKILL");
+  }
+});

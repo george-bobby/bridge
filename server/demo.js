@@ -2292,6 +2292,47 @@ function watches(every) {
   };
 }
 
+/**
+ * Settings › Health's This Mac (harness.mac's shape), strained as in
+ * watches(): the rate-limit worker's test run uses the most, the Apple Pay
+ * worker type-checks beside it, the CDN chat's finished turn left its dev
+ * server running, the Edge images chat is paused and the export one waits
+ * for the Mac; Spotlight and a browser outside Bridge.
+ */
+function mac() {
+  const row = (runId, state, o) => ({ runId, state, role: "", tool: "", share: 0, cores: 0, memory: 0, procs: 0, zombies: 0, top: "", leftovers: 0, leftoverTop: "", paused: false, held: false, ...o });
+  return {
+    at: now(),
+    status: "strained",
+    since: now() - 840,
+    cores: 12,
+    load: [31.4, 27.9, 19.2],
+    busyAt: 12,
+    strainedAt: 18,
+    pressure: "warn",
+    memory: 36,
+    swap: { used: 4.2, total: 6 },
+    cpu: { bridge: 68, other: 27 },
+    bridgeMemory: 9.9,
+    chats: [
+      row("t-241125-web-131-rate-limit", "running", { tool: "Bash (pnpm vitest run)", share: 63, cores: 7.5, memory: 5.8, procs: 23, top: "vitest ×9, node" }),
+      row("t-241125-web-124-apple-pay", "running", { tool: "Bash (pnpm tsc --noEmit)", share: 13, cores: 1.5, memory: 2.1, procs: 6, zombies: 3, top: "tsc, node" }),
+      row("t-241124-web-127-cdn", "ended", { share: 5, cores: 0.6, memory: 1.5, procs: 2, leftovers: 2, leftoverTop: "next-server, node" }),
+      row("orchestrator-storefront", "running", { role: "orchestrator", share: 2, cores: 0.2, memory: 0.5, procs: 3, top: "claude" }),
+      row("t-241125-web-136-edge-images", "idle", { paused: true }),
+      row("t-241125-web-135-export-dedupe", "idle", { held: true }),
+    ],
+    other: [
+      { name: "Spotlight indexing", count: 3, share: 17, cores: 2, memory: 0.9, hint: "Exclude your code folders from Spotlight (System Settings › Spotlight › Search Privacy)" },
+      { name: "Google Chrome Helper (Renderer)", count: 14, share: 8, cores: 1, memory: 3.8, hint: "" },
+      { name: "WindowServer", count: 1, share: 2, cores: 0.3, memory: 0.6, hint: "" },
+    ],
+    suggest: { runId: "t-241125-web-131-rate-limit", action: "stop", share: 63, procs: 23 },
+    hold: true,
+    held: 1,
+  };
+}
+
 /** The Terminal tab: a real chat resumes its agent there; the demo only says
  *  so, rather than starting the real Claude Code in your home folder. */
 function terminal(id) {
@@ -2407,4 +2448,4 @@ function crashReports(h) {
 const TOURS = ["home", "sessions", "schedules", "inbox", "memory", "compose", "chat"];
 const appArgs = ["-walkthroughs.seen", `'(${TOURS.join(",")})'`];
 
-module.exports = { TOURS, appArgs, REPO, terminal, changes, written, archive, seed, writeSessions, seedHome, plugins, pulls, linear, ports, stopServer, slack, usage, changelog, agents, upgrades, prActivity, mcp, git, history, vercel, incidents, granola, granolaNote, datadog, tokens, modal, modalApp, aws, permissions, stuck, watches };
+module.exports = { TOURS, appArgs, REPO, terminal, changes, written, archive, seed, writeSessions, seedHome, plugins, pulls, linear, ports, stopServer, slack, usage, changelog, agents, upgrades, prActivity, mcp, git, history, vercel, incidents, granola, granolaNote, datadog, tokens, modal, modalApp, aws, permissions, stuck, watches, mac };

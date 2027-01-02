@@ -27,7 +27,7 @@ Its agent failed the turn, and the reply under it says why in the agent's words.
 
 ## Something failed and you don't know why
 
-Settings › Health lists the server's errors, Bridge's crash reports and how often each agent failed, stopped moving or ran out of usage this week. See [Settings](settings.md).
+Settings › Health shows how loaded the Mac is and which chats load it, with Stop and Pause Turns for each, and lists the server's errors, Bridge's crash reports and how often each agent failed, stopped moving or ran out of usage this week. See [Settings](settings.md).
 
 ## A key or setting didn't take effect
 

@@ -587,7 +587,17 @@ async function handle(req, res) {
   }
 
   // --- Settings › Health: the server's error log, the app's crash reports, each agent's week (server/health.js) ---
-  if (req.method === "GET" && p === "/api/health") return sendJson(res, 200, { ok: true, ...require("./health").view() });
+  // ... and This Mac (server/load.js via harness.mac), whose chat actions are the app's alone (never in BRIDGE_WRITES).
+  if (req.method === "GET" && p === "/api/health") return sendJson(res, 200, { ok: true, ...require("./health").view(), mac: await harness.mac() });
+  if (req.method === "POST" && (p === "/api/health/leftovers" || p === "/api/health/pause")) {
+    try {
+      const body = await jsonBody(req);
+      const id = store.safeId(String(body.runId || "")) || "-";
+      return sendJson(res, 200, { ok: true, ...(p === "/api/health/pause" ? harness.pauseChat(id, body.paused !== false) : await harness.stopLeftovers(id)) });
+    } catch (e) {
+      return fail(res, 409, e);
+    }
+  }
 
   // --- plan usage for Claude, Codex, Cursor and Devin (status bar, Usage page) ---
   if (req.method === "GET" && p === "/api/usage") {

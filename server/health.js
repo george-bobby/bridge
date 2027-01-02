@@ -10,7 +10,11 @@
  *             failed turns, stuck turns, usage-limit stops, Bridge's own
  *             retries and failovers away from it
  *
- * A new kind of error, or a new crash report, is one Inbox to-do (`watch`).
+ *   mac       This Mac (server/load.js `health`, the harness's `mac`): its
+ *             load, Bridge's share and each chat's
+ *
+ * A new kind of error, or a new crash report, is one Inbox to-do (`watch`);
+ * so is a strain that lasts STRAIN_TODO_MS, once each (`noteStrain`).
  */
 
 const fs = require("fs");
@@ -161,6 +165,37 @@ function scanCrashes() {
   }
 }
 
+const STRAIN_TODO_MS = 10 * 60_000;
+
+/**
+ * The to-do for a strain that has lasted STRAIN_TODO_MS (`mac`: load.health();
+ * `title`: a chat's name), or "": the chat using the most, else what outside
+ * Bridge does.
+ */
+function strainText(mac, title, now = Date.now()) {
+  if (!mac || mac.status !== "strained" || now - mac.since * 1000 < STRAIN_TODO_MS) return "";
+  const mins = Math.round((now - mac.since * 1000) / 60_000);
+  const head = `The Mac has been strained for ${mins} min (load ${Math.round(mac.load[0])} on ${mac.cores} cores${mac.pressure !== "normal" ? `, memory pressure ${mac.pressure}` : ""}).`;
+  const top = mac.chats.find((c) => c.share >= 5 && c.state !== "idle");
+  const out = mac.other[0];
+  const who = top
+    ? `${title(top.runId)} uses the most: ${top.share}% of the Mac with ${top.procs} process${top.procs === 1 ? "" : "es"}${top.state === "ended" ? ", left over from a finished turn" : ""}.`
+    : out
+      ? `Most of it is outside Bridge: ${out.name}${out.count > 1 ? ` ×${out.count}` : ""} at ${out.share}%.`
+      : "";
+  return [head, who, "Settings › Health shows what to stop or pause."].filter(Boolean).join(" ");
+}
+
+let strainFiled = 0; // the strain (its `since`) a to-do was filed for
+/** The tick's look found the Mac strained: one to-do per strain, once it has lasted. */
+function noteStrain(mac, title) {
+  if (!mac || mac.status !== "strained" || strainFiled === mac.since) return;
+  const text = strainText(mac, title);
+  if (!text) return;
+  strainFiled = mac.since;
+  file("health:strain", text);
+}
+
 let lookedAt = 0;
 /**
  * Start filing: a new error kind as it's recorded, and the crash reports on
@@ -175,4 +210,4 @@ function watch() {
   };
 }
 
-module.exports = { view, agents, crashes, parse, scanCrashes, watch, crashDir, counts };
+module.exports = { view, agents, crashes, parse, scanCrashes, watch, crashDir, counts, strainText, noteStrain, STRAIN_TODO_MS };

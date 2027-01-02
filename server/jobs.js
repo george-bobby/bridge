@@ -491,8 +491,11 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
  */
 function startFollowup(runId, text, { config, label = "follow-up", role = "user", queue = false, schedule = "", by = "", from = "", mode = "", parts = null, key = "", routine = false }) {
   if (!queue) retrying.delete(runId);
+  // A message of your own to a chat you paused resumes it.
+  const user = yours({ role, by, schedule });
+  if (user && pausedChats.has(runId)) pauseChat(runId, false, config, { drain: false });
   const job = running.get(runId);
-  const wait = waits(runId, config);
+  const wait = waits(runId, config, { user });
   if (job && job.deliver && !wait && !retrying.has(runId) && !(queue && pending.has(runId))) {
     const reply = job.deliver({ text, role, label, schedule, config, parts, by, from });
     if (reply) return reply;
@@ -662,8 +665,11 @@ function drain(runId, config = store.readConfig()) {
     return true;
   }
   if (reserved.has(runId) || retrying.has(runId)) return pending.has(runId);
-  // Held for a restart or its agent's update: the queue's next turn runs after it.
-  if (waits(runId, config)) return pending.has(runId);
+  // Held for a restart, its agent's update, a pause or the strain: the queue's next turn runs after it.
+  if (waits(runId, config, queueWho(runId))) {
+    if (!holding && pending.has(runId)) parked.add(runId);
+    return pending.has(runId);
+  }
   // Only notes that ride along (ride): no turn of their own.
   if (!pendingCount(runId)) return false;
   const next = takePending(runId);
@@ -820,8 +826,86 @@ const agentOf = (runId, config) => {
   const run = store.loadRun(runId);
   return run ? store.jobOpts(config || store.readConfig(), run).agent || "claude" : "";
 };
-/** A new turn in this chat waits: for a restart, or for its agent's update. */
-const waits = (runId, config) => holding || (paused.size > 0 && paused.has(agentOf(runId, config)));
+/**
+ * A chat you paused (Settings › Health's Pause Turns): its new turns wait the
+ * same way, the orchestrator's, relay's and schedules' too, until you resume
+ * it or send it a message yourself. Kept in data/paused.json.
+ *
+ * A worker an orchestrator spawned, while the Mac is strained with a worker
+ * among its heavy sessions (server/load.js: holding turns helps only when
+ * workers cause it) and Settings › Health's hold is on (`harness.strainHold`):
+ * a turn the orchestrator, relay or the harness starts waits until that
+ * passes or it has waited STRAIN_WAIT_MS; yours never do, nor an
+ * orchestrator's or a chat of your own. `recheck`, on the tick, lets them go.
+ */
+const PAUSED = path.join(env.dataDir, "paused.json");
+const pausedChats = new Set(readJson(PAUSED, []));
+const STRAIN_WAIT_MS = 20 * 60_000;
+const strainSince = new Map(); // runId -> when its held first turn was held for the strain
+const parked = new Set(); // chats whose queue waits on a pause or the strain
+/** A message you sent yourself: not an orchestrator's, relay's, the harness's or a schedule's. */
+const yours = (m) => m.role === "user" && !m.by && !m.schedule;
+
+function strainWaits(runId, config, { user = false, since = Date.now() } = {}) {
+  if (user || !((config || store.readConfig()).harness || {}).strainHold) return false;
+  const load = require("./load");
+  if (!load.on() || Date.now() - since >= STRAIN_WAIT_MS || !load.heavies().some((h) => !projects.isOrchestrator(h.runId))) return false;
+  const by = tasks.exists(runId) && (tasks.readMeta(runId) || {}).spawnedBy;
+  return !!by && projects.isOrchestrator(by) && !projects.isOrchestrator(runId);
+}
+
+/**
+ * A new turn in this chat waits: for a restart, for its agent's update, for
+ * you to resume it, or (`who`: `user` when you sent it, `since` it first
+ * waited) for the strain to pass.
+ */
+const waits = (runId, config, who = {}) => holding || (paused.size > 0 && paused.has(agentOf(runId, config))) || pausedChats.has(runId) || strainWaits(runId, config, who);
+
+/** Who a chat's queue is from, for `waits`: yours if any of it is, since its oldest. */
+function queueWho(runId) {
+  const q = (pending.get(runId) || []).filter((m) => !m.quiet);
+  return { user: q.some(yours), since: q.reduce((n, m) => Math.min(n, m.at || Date.now()), Date.now()) };
+}
+
+const chatPaused = (runId) => pausedChats.has(runId);
+/** The chats you paused that are still there. */
+const pausedIds = () => [...pausedChats].filter((id) => store.runSummary(id));
+
+/**
+ * Pause or resume a chat's new turns (Settings › Health). True when that
+ * changed anything. Resumed, what waited goes now, unless (`drain: false`)
+ * your own message is about to start the next turn itself.
+ */
+function pauseChat(runId, on, config = store.readConfig(), { drain: go = true } = {}) {
+  if (on === pausedChats.has(runId)) return false;
+  if (on) pausedChats.add(runId);
+  else pausedChats.delete(runId);
+  writeJson(PAUSED, pausedIds());
+  bus.runsChanged();
+  if (!on && go) {
+    parked.add(runId);
+    recheck(config);
+  }
+  return true;
+}
+
+/**
+ * What waits only on a pause or the strain and may go now: a held first turn
+ * starts and a parked queue drains (the tick, a resume). Not while a restart
+ * holds everything.
+ */
+function recheck(config) {
+  if (holding || (!heldStarts.size && !parked.size)) return;
+  config = config || store.readConfig();
+  const starts = [...heldStarts].filter(([runId]) => !waits(runId, config, { since: strainSince.get(runId) })).map(([runId, note]) => ({ runId, note }));
+  for (const st of starts) heldStarts.delete(st.runId);
+  const chats = [...parked].filter((id) => !running.has(id));
+  for (const id of chats) parked.delete(id);
+  if (starts.length || chats.length) release(starts, chats, config);
+}
+
+/** How many turns wait on the strain now: held first turns and parked queues (Health's hold line). */
+const strainHeld = () => [...new Set([...strainSince.keys(), ...[...parked].filter((id) => !pausedChats.has(id))])].filter((id) => heldStarts.has(id) || pending.has(id));
 /** The agents with a live process here: a turn, or one kept open for its background work. */
 const liveAgents = () => [...running.values()].map((j) => j.agent || "claude");
 /** `agent`'s live processes: whether each is mid-turn (not only waiting on its background work), and since when. */
@@ -1036,17 +1120,22 @@ function startTask(runId, { config, note = "" }) {
   const run = store.loadRun(runId);
   if (!run) throw new Error("unknown run");
   ready(run);
-  if (waits(runId, config)) {
+  const since = strainSince.get(runId) || Date.now();
+  if (waits(runId, config, { since })) {
+    const strained = !holding && !pausedChats.has(runId) && !paused.has(agentOf(runId, config));
     if (!heldStarts.has(runId)) {
-      const agent = holding ? "" : agentOf(runId, config);
-      const msg = store.appendMessage(run, { role: "event", phase: "restart", text: agent ? `Starts once ${agents.AGENTS[agent].label}'s update is in place` : "Starts once Bridge's server has restarted" });
+      const agent = holding || pausedChats.has(runId) || strained ? "" : agentOf(runId, config);
+      const text = holding ? "Starts once Bridge's server has restarted" : pausedChats.has(runId) ? "Paused: starts once you resume it (Settings › Health)" : strained ? "Starts once the Mac is less loaded (Settings › Health)" : `Starts once ${agents.AGENTS[agent].label}'s update is in place`;
+      const msg = store.appendMessage(run, { role: "event", phase: "restart", text });
       store.saveRun(run);
       bus.broadcast("message", { runId, message: msg });
     }
+    if (strained) strainSince.set(runId, since);
     heldStarts.set(runId, note);
     saveHeld();
     return null;
   }
+  strainSince.delete(runId);
   run.action = "running";
   const p = tasks.paths(runId);
   let brief = "";
@@ -1202,6 +1291,8 @@ function stop(runId, { keepQueue = false, restart = false } = {}) {
     if (pending.delete(runId)) queueChanged(runId);
   }
   if (heldStarts.delete(runId)) saveHeld();
+  strainSince.delete(runId);
+  if (!keepQueue) parked.delete(runId);
   const job = running.get(runId);
   if (!job) return settleStopped(runId);
   job.stopped = true;
@@ -1289,6 +1380,11 @@ module.exports = {
   hold,
   held,
   pause,
+  pauseChat,
+  chatPaused,
+  pausedIds,
+  recheck,
+  strainHeld,
   liveAgents,
   live,
   killAll,

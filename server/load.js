@@ -1,6 +1,7 @@
 /**
  * The Mac under the sessions (harness.checkLoad, on the tick): one `ps` per
- * look, while a turn runs or leftovers wait, never while Bridge is idle.
+ * look, while a turn runs, leftovers wait, a turn is held for the strain or
+ * Settings › Health is open (`want`), never while Bridge is idle.
  *
  *   strain     load at 1.5x the cores, or macOS memory pressure at warn or
  *              worse, on two looks running; over once load is under the
@@ -16,11 +17,15 @@
  *              still there once its agent has gone and no running session
  *              owns it, is stopped (exact PID, the same start time), unless
  *              it listens on a TCP port, or anything in its process group
- *              does: a dev server stays. A restart's cut-off turns are kept
+ *              does: a dev server stays, kept against its chat (`kept`) for
+ *              Health's Stop Leftovers. A restart's cut-off turns are kept
  *              in leftovers.json for the next server to look after.
+ *   mac        Settings › Health's This Mac (`health`): the load against
+ *              the cores, memory pressure and swap, Bridge's share of the
+ *              CPU, each chat's, and the rest by name
  *
- * The parsing and judging are pure (`parse`, `owners`, `judge`, `orphans`, `strays`);
- * `look` and `stop` run the commands.
+ * The parsing and judging are pure (`parse`, `owners`, `judge`, `orphans`,
+ * `strays`, `status`, `mac`, `parseSwap`); `look` and `stop` run the commands.
  */
 
 const fs = require("fs");
@@ -42,6 +47,11 @@ const SHOWN_RSS = 2 * 2 ** 30;
 const OUTSIDE_CPU = 50;
 // A turn's leftovers are looked for a couple of ticks after it ended: what was on its way out has gone.
 const GRACE = 2 * TICK;
+// Health read this recently is open: the watch keeps looking with nothing running.
+const WANTED = 3 * 60_000;
+// Outside Bridge, Health lists this many names, each at a tenth of a core or more.
+const OTHERS = 5;
+const OTHER_CPU = 10;
 
 const PS = ["-ww", "-A", "-o", "pid=,ppid=,pgid=,uid=,stat=,%cpu=,rss=,time=,etime=,comm="];
 
@@ -242,11 +252,17 @@ let last = null; // the latest look: { at, cores, load1, pressure, procs, owner,
 const trees = new Map(); // running run id -> Map(pid -> { pid, start, comm }): every process seen in its tree, while still there
 const info = new Map(); // running run id -> { from, dir }: its job's start, and its task's worktree
 let ended = []; // [{ runId, at, from, dir, procs }]: turns whose leftovers are looked for once GRACE has passed
+const kept = new Map(); // run id -> [{ pid, start, comm }]: its leftovers spared for listening, while still the same process
+let wantedAt = 0;
 
 const FILE = () => path.join(env.dataDir, "leftovers.json");
 
 /** Whether there's a reason to look with no turn running. */
 const waiting = () => ended.length > 0;
+
+/** Settings › Health read the watch: it keeps looking while that was lately. */
+const want = (at = Date.now()) => (wantedAt = at);
+const wanted = (now = Date.now()) => now - wantedAt < WANTED;
 
 /** A running job, as kept for its leftovers look. */
 const entry = (runId, at) => {
@@ -295,23 +311,44 @@ async function pressureNow() {
   return Number(String(out || "").trim()) || 0;
 }
 
+/** Swap in bytes, from macOS's `sysctl vm.swapusage` ("total = 3072.00M  used = 1798.25M …") or Linux's /proc/meminfo. */
+function parseSwap(text) {
+  const unit = { K: 2 ** 10, M: 2 ** 20, G: 2 ** 30 };
+  const mac = (k) => {
+    const m = new RegExp(`${k} = ([\\d.]+)([KMG])`).exec(text);
+    return m ? Number(m[1]) * unit[m[2]] : null;
+  };
+  if (mac("total") != null) return { used: mac("used") || 0, total: mac("total") };
+  const kb = (k) => Number((new RegExp(`^${k}:\\s+(\\d+) kB`, "m").exec(text) || [])[1] || 0) * 1024;
+  return { used: Math.max(0, kb("SwapTotal") - kb("SwapFree")), total: kb("SwapTotal") };
+}
+
+async function swapNow() {
+  if (process.platform === "darwin") return parseSwap((await run("sysctl", ["-n", "vm.swapusage"])) || "");
+  try {
+    return parseSwap(fs.readFileSync("/proc/meminfo", "utf8"));
+  } catch {
+    return { used: 0, total: 0 };
+  }
+}
+
 /**
  * One look (`turns`: jobs.turns(), each with its task's worktree as `dir`).
  * Answers what changed: `started` and `cleared` (the strain), `orphans` to
  * stop ([{ runId, procs }]).
  */
 async function look(turns, now = Date.now()) {
-  const [text, pressure] = await Promise.all([run("ps", PS), pressureNow()]);
+  const [text, pressure, swap] = await Promise.all([run("ps", PS), pressureNow(), swapNow()]);
   if (text == null) return { started: false, cleared: false, orphans: [] };
   const procs = parse(text, now);
   const roots = new Map(turns.filter((t) => t.pid).map((t) => [t.pid, t.runId]));
   const owner = owners(procs, roots);
   const cores = os.cpus().length || 1;
-  const load1 = os.loadavg()[0];
+  const [load1, load5, load15] = os.loadavg();
   const before = strain.on;
   strain = judge(strain, { load1, cores, pressure }, now);
   const { byRun, outside } = sessions({ procs, owner }, turns);
-  last = { at: now, cores, load1, pressure, procs, owner, byRun, outside, names: (last && last.names) || new Map() };
+  last = { at: now, cores, load1, load5, load15, pressure, swap, memory: os.totalmem(), procs, owner, byRun, outside, turns, names: (last && last.names) || new Map() };
   // Every process seen in a running session's tree, while it's still the same process
   // and no other session has it: its leftovers once it ends, even if its shell exited first.
   const live = new Set(turns.map((t) => t.runId));
@@ -331,7 +368,15 @@ async function look(turns, now = Date.now()) {
     }
     trees.set(t.runId, tree);
   }
-  if (strain.on) await name(now);
+  for (const [runId, list] of kept) {
+    const still = list.filter((r) => {
+      const p = byPid.get(r.pid);
+      return p && Math.abs(p.start - r.start) < 2000 && !/Z/.test(p.stat) && !owner.has(r.pid);
+    });
+    if (still.length) kept.set(runId, still);
+    else kept.delete(runId);
+  }
+  if (strain.on || wanted(now)) await name(now);
   const due = ended.filter((e) => now - e.at >= GRACE);
   ended = ended.filter((e) => now - e.at < GRACE);
   const sample = { procs, owner };
@@ -348,6 +393,11 @@ async function look(turns, now = Date.now()) {
   let found = orphans(due, sample);
   if (found.length) {
     const loud = await listening(found.flatMap((f) => f.procs), procs);
+    for (const f of found) {
+      const spared = f.procs.filter(loud).map(({ pid, start, comm }) => ({ pid, start, comm }));
+      const had = new Set((kept.get(f.runId) || []).map((r) => r.pid));
+      if (spared.length) kept.set(f.runId, [...(kept.get(f.runId) || []), ...spared.filter((r) => !had.has(r.pid))]);
+    }
     found = found.map((f) => ({ ...f, procs: f.procs.filter((p) => !loud(p)) })).filter((f) => f.procs.length);
   }
   return { started: !before && strain.on, cleared: before && !strain.on, orphans: found };
@@ -411,10 +461,10 @@ const half = (n) => Math.round(n * 2) / 2;
 const PRESSURE = { 2: "high", 4: "critical" };
 
 /** "pytest ×8, node": a session's heaviest processes by name. */
-function topOf(s) {
+function topOf(s, names = last.names) {
   const groups = new Map();
   for (const p of s.heavy) {
-    const n = last.names.get(p.pid) || p.comm;
+    const n = names.get(p.pid) || p.comm;
     const g = groups.get(n) || { n, count: 0, cpu: 0 };
     g.count++;
     g.cpu += p.cpu;
@@ -462,4 +512,115 @@ const on = () => strain.on;
 /** The latest look's load, cores and pressure, in view()'s words. */
 const stats = () => (last ? { load: Math.round(last.load1), cores: last.cores, pressure: PRESSURE[last.pressure] || "" } : null);
 
-module.exports = { EVERY, GRACE, parse, seconds, owners, judge, nameOf, sessions, orphans, strays, look, stop, view, heavies, tool, on, stats, ended: ended_, reset, save, restore, waiting };
+/**
+ * How loaded the Mac is, by the same lines as the strain: `strained` while
+ * it's on (two looks), `busy` from a look with the load at the cores or
+ * memory pressure at warn, else `ok`.
+ */
+const status = ({ on, load1, cores, pressure }) => (on ? "strained" : load1 >= COOL * cores || pressure >= 2 ? "busy" : "ok");
+
+const tenth = (n) => Math.round(n * 10) / 10;
+const gb = (bytes) => tenth(bytes / GB);
+
+/**
+ * Settings › Health's This Mac from one look (`l`: `last`'s shape; `kept`:
+ * run id -> its leftovers spared; `self`: the server's pid). CPU is in % of
+ * the whole Mac (every core), Bridge's being its chats' trees, their kept
+ * leftovers and its own server. A chat is listed while a turn runs (or its
+ * process waits on background work), it has leftovers or it's in `also`
+ * (paused or held: `idle`), heaviest first; outside Bridge, the heaviest
+ * names with a count. While strained, `suggest` is the worker to stop (its
+ * turn, or its leftovers).
+ */
+function mac(l, { on, since = 0, kept: spared = new Map(), also = [], self = process.pid } = {}) {
+  const capacity = l.cores * 100;
+  const pct = (cpu) => Math.min(100, Math.round((cpu / capacity) * 100));
+  const byPid = new Map(l.procs.map((p) => [p.pid, p]));
+  const left = new Map([...spared].map(([runId, list]) => [runId, list.map((r) => byPid.get(r.pid)).filter((p) => p && !/Z/.test(p.stat))]));
+  const leftPids = new Set([...left.values()].flat().map((p) => p.pid));
+  let total = 0;
+  let bridge = 0;
+  let bridgeRss = 0;
+  const others = new Map();
+  for (const p of l.procs) {
+    if (/Z/.test(p.stat)) continue;
+    total += p.cpu;
+    if (l.owner.has(p.pid) || leftPids.has(p.pid) || p.pid === self) {
+      bridge += p.cpu;
+      bridgeRss += p.rss;
+      continue;
+    }
+    const known = KNOWN.find(([re]) => re.test(p.comm));
+    const name = known ? known[1] : p.comm;
+    const g = others.get(name) || { name, count: 0, cpu: 0, rss: 0, hint: known ? known[2] : "" };
+    g.count++;
+    g.cpu += p.cpu;
+    g.rss += p.rss;
+    others.set(name, g);
+  }
+  const used = Math.min(total, capacity);
+  const turns = new Map((l.turns || []).map((t) => [t.runId, t]));
+  const chats = [...new Set([...turns.keys(), ...[...left].filter(([, lo]) => lo.length).map(([id]) => id), ...also])]
+    .map((runId) => {
+      const s = l.byRun.get(runId) || { cpu: 0, rss: 0, procs: 0, zombies: 0, heavy: [] };
+      const t = turns.get(runId);
+      const lo = left.get(runId) || [];
+      const cpu = s.cpu + lo.reduce((n, p) => n + p.cpu, 0);
+      return {
+        runId,
+        state: t ? (t.idle ? "background" : "running") : lo.length ? "ended" : "idle",
+        role: t ? t.role || "" : "",
+        tool: t ? t.tool || "" : "",
+        share: pct(cpu),
+        cores: tenth(cpu / 100),
+        memory: gb(s.rss + lo.reduce((n, p) => n + p.rss, 0)),
+        procs: s.procs + lo.length,
+        zombies: s.zombies,
+        top: topOf(s, l.names || new Map()),
+        leftovers: lo.length,
+        leftoverTop: topOf({ heavy: lo }, l.names || new Map()),
+      };
+    })
+    .sort((a, b) => b.cores - a.cores || b.procs - a.procs);
+  const other = [...others.values()]
+    .filter((g) => g.cpu >= OTHER_CPU)
+    .sort((a, b) => b.cpu - a.cpu)
+    .slice(0, OTHERS)
+    .map((g) => ({ name: g.name, count: g.count, share: pct(g.cpu), cores: tenth(g.cpu / 100), memory: gb(g.rss), hint: g.hint }));
+  const worst = on ? chats.find((c) => c.role !== "orchestrator" && c.share >= 5 && c.state !== "idle") : null;
+  return {
+    at: Math.floor(l.at / 1000),
+    status: status({ on, load1: l.load1, cores: l.cores, pressure: l.pressure }),
+    since: on ? Math.floor(since / 1000) : 0,
+    cores: l.cores,
+    load: [l.load1, l.load5, l.load15].map((n) => tenth(n || 0)),
+    busyAt: COOL * l.cores,
+    strainedAt: HOT * l.cores,
+    pressure: l.pressure >= 4 ? "critical" : l.pressure >= 2 ? "warn" : "normal",
+    memory: gb(l.memory || 0),
+    swap: { used: gb((l.swap || {}).used || 0), total: gb((l.swap || {}).total || 0) },
+    cpu: { bridge: pct(bridge), other: Math.max(0, pct(used) - pct(bridge)) },
+    bridgeMemory: gb(bridgeRss),
+    chats,
+    other,
+    suggest: worst ? { runId: worst.runId, action: worst.state === "ended" ? "leftovers" : "stop", share: worst.share, procs: worst.procs } : null,
+  };
+}
+
+/** Health's This Mac by the latest look (`also`: chats to list idle), or null before one. */
+const health = (also = []) => (last ? mac(last, { on: strain.on, since: strain.since, kept, also }) : null);
+
+/** When the latest look was (ms), 0 before one. */
+const lookedAt = () => (last ? last.at : 0);
+
+/** A chat's leftovers spared for listening, still the same processes at the latest look. */
+const leftovers = (runId) => kept.get(runId) || [];
+
+/** Those of `pids` stopped: no longer a chat's leftovers. */
+function forget(runId, pids) {
+  const rest = leftovers(runId).filter((r) => !pids.includes(r.pid));
+  if (rest.length) kept.set(runId, rest);
+  else kept.delete(runId);
+}
+
+module.exports = { EVERY, GRACE, parse, seconds, owners, judge, nameOf, sessions, orphans, strays, look, stop, view, heavies, tool, on, stats, ended: ended_, reset, save, restore, waiting, want, wanted, status, mac, health, lookedAt, parseSwap, leftovers, forget, kept };

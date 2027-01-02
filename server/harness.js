@@ -1239,25 +1239,34 @@ function checkSleeps(turns) {
 
 /* ----------------------------------------------------------------- load */
 
-let loadLooking = false;
+let loadLook = null; // the look under way
 let loadAt = 0;
 let loadTold = new Set(); // orchestrators told of the strain now on
 /**
  * The tick's look at the Mac (server/load.js), at most every load.EVERY, and
- * only while a turn runs or a turn's leftovers wait. A strain that starts
- * with Bridge's own sessions among the heaviest rides with their
+ * only while a turn runs, a turn's leftovers wait, a turn is held for the
+ * strain or Settings › Health is open; `force` (Health's read) looks now.
+ * Turns held for a pause or the strain that may go, go first. A strain that
+ * starts with Bridge's own sessions among the heaviest rides with their
  * orchestrators' next turn and nudges each heavy session once a turn; its
- * end rides too. Leftovers are stopped.
+ * end rides too. One that lasts is an Inbox to-do (health.noteStrain).
+ * Leftovers are stopped.
  */
-async function checkLoad() {
+async function checkLoad({ force = false } = {}) {
+  jobs.recheck();
   const turns = jobs.turns();
-  if (!turns.length && !load.waiting()) {
+  if (!force && !turns.length && !load.waiting() && !load.wanted() && !jobs.strainHeld().length) {
     if (load.reset()) publishWatches();
     return;
   }
-  if (loadLooking || Date.now() - loadAt < load.EVERY - 25) return;
-  loadLooking = true;
+  if (loadLook) return loadLook;
+  if (!force && Date.now() - loadAt < load.EVERY - 25) return;
   loadAt = Date.now();
+  loadLook = lookAtLoad(turns).finally(() => (loadLook = null));
+  return loadLook;
+}
+
+async function lookAtLoad(turns) {
   try {
     const r = await load.look(turns.map((t) => ({ ...t, dir: (tasks.readMeta(t.runId) || {}).worktree || "" })));
     const v = load.view();
@@ -1288,12 +1297,48 @@ async function checkLoad() {
       const names = [...o.procs.filter((p) => hit.includes(p.pid)).reduce((m, p) => m.set(p.comm, (m.get(p.comm) || 0) + 1), new Map())].map(([n, c]) => (c > 1 ? `${n} ×${c}` : n)).join(", ");
       tasks.appendEvent({ taskId: o.runId, name: "leftovers", text: `stopped ${hit.length} process${hit.length === 1 ? "" : "es"} left running after the turn ended: ${names} (pids ${hit.join(", ")})` });
     }
+    if (v) health.noteStrain(load.health(), titleOf);
+    if (r.cleared) jobs.recheck();
     publishWatches();
   } catch (e) {
     console.error("harness: load look failed:", e.message);
-  } finally {
-    loadLooking = false;
   }
+}
+
+/**
+ * Settings › Health's This Mac (`GET /api/health` `mac`): a look now when
+ * the last is older than a few seconds, and the watch kept looking while the
+ * page stays open. Each chat says whether you paused it (`paused`) or it
+ * waits for the strain (`held`); `hold` is the setting. Null before a look.
+ */
+async function mac() {
+  if (env.demo) return require("./demo").mac();
+  load.want();
+  if (Date.now() - load.lookedAt() > 10_000) await checkLoad({ force: true });
+  const held = new Set(jobs.strainHeld());
+  const m = load.health([...new Set([...jobs.pausedIds(), ...held])]);
+  if (!m) return null;
+  return { ...m, hold: !!cfg().strainHold, held: held.size, chats: m.chats.map((c) => ({ ...c, paused: jobs.chatPaused(c.runId), held: held.has(c.runId) })) };
+}
+
+/** Health's Stop Leftovers: a chat's leftovers the reaper spared for listening, exact PIDs only. */
+async function stopLeftovers(runId) {
+  const procs = load.leftovers(runId);
+  if (!procs.length) throw new Error("that chat has no leftover processes");
+  const hit = await load.stop(procs);
+  load.forget(runId, procs.map((p) => p.pid));
+  if (!hit.length) throw new Error("its leftovers have already ended");
+  const names = [...procs.filter((p) => hit.includes(p.pid)).reduce((m, p) => m.set(p.comm, (m.get(p.comm) || 0) + 1), new Map())].map(([n, c]) => (c > 1 ? `${n} ×${c}` : n)).join(", ");
+  tasks.appendEvent({ taskId: runId, name: "leftovers", text: `${env.slackUserName} stopped ${hit.length} leftover process${hit.length === 1 ? "" : "es"}: ${names} (pids ${hit.join(", ")})` });
+  return { stopped: hit };
+}
+
+/** Health's Pause Turns and Resume Turns. */
+function pauseChat(runId, on) {
+  if (!store.runSummary(runId)) throw new Error("no such chat");
+  const changed = jobs.pauseChat(runId, on);
+  if (changed) tasks.appendEvent({ taskId: runId, name: on ? "paused" : "resumed", text: on ? `${env.slackUserName} paused its new turns` : `${env.slackUserName} let its turns start again` });
+  return { paused: jobs.chatPaused(runId) };
 }
 
 /**
@@ -2068,6 +2113,9 @@ module.exports = {
   resume,
   dismissStuck,
   stopCommand,
+  mac,
+  stopLeftovers,
+  pauseChat,
   decide,
   tickOff,
   untick,
