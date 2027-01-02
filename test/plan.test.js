@@ -77,4 +77,14 @@ test("a worker's item reads as its worker stands; open lists only what no worker
   assert.deepEqual(plan.open(plan.view("o")).map((x) => x.text), ["Left"]);
   assert.equal(plan.checked("o", "k1"), false);
   assert.equal(plan.checked("o", "k1"), true, "once per key");
+
+  // A check names each open item once; a new item, or one reworded, is named again.
+  const open = () => plan.unlisted("o", plan.open(plan.view("o"))).map((x) => x.text);
+  assert.deepEqual(open(), ["Left"]);
+  plan.checked("o", "k2", plan.open(plan.view("o")));
+  assert.deepEqual(open(), [], "named by the last check");
+  plan.op("o", "add", ["Next"]);
+  plan.fold("o", { merge: true, todos: [{ id: "x", content: "Also this" }] });
+  assert.deepEqual(open(), ["Next", "Also this"]);
+  assert.equal(plan.read("o").listed.length, 1, "what it named survives every write");
 });

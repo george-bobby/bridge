@@ -589,12 +589,12 @@ async function onJobEnd(e) {
     }
     // Nothing queued behind it, so every relay turn has run: what relay held for it and it left is yours.
     if (!jobs.drain(runId) && role === "orchestrator") {
-      // Its task list after your message: the items no worker owns, checked once.
+      // Its task list after your message: the items no worker owns, each checked once.
       const run = result && !failed && why !== "stopped" && mode !== "plan" ? store.loadRun(runId) : null;
       const key = run ? checkKey(run, msgId, null) : "";
       const items = key ? plan.view(runId) : [];
-      const open = key && plan.read(runId).checked !== key ? plan.open(items) : [];
-      if (open.length && !plan.checked(runId, key) && (await check(runId, { open, items }))) return;
+      const open = key && plan.read(runId).checked !== key ? plan.unlisted(runId, plan.open(items)) : [];
+      if (open.length && !plan.checked(runId, key, open) && (await check(runId, { open, items }))) return;
       release(runId);
       // Cursor's questions and plan wait for you (an orchestrator's chat is yours, relay or not).
       if (result && !failed) jobs.defer(runId, msgId, { planning: mode === "plan" });
@@ -638,8 +638,8 @@ async function onJobEnd(e) {
 
   // One check turn before the turn's end stands: a ready report with something
   // it started that failed or was cut off (once per task, started.unchecked),
-  // or task-list items still open after your message or a ready report (once each).
-  // Not while it waits on you: a plan to approve, or a report that asks.
+  // or task-list items still open after your message or a ready report (once each,
+  // and each item in one check only). Not while it waits on you: a plan to approve, or a report that asks.
   const waits = mode === "plan" || (!!r && ["needs-input", "blocked"].includes(r.parsed.status));
   const run = !later && !waits && result && !failed ? store.loadRun(runId) : null;
   const left = run && r ? whatStarted.unchecked(run, meta.checkFrom || e.startedAt) : [];
@@ -648,10 +648,10 @@ async function onJobEnd(e) {
   const fresh = ready ? left.filter((t) => !seen.has(t.id)) : [];
   const items = run ? plan.view(runId) : [];
   const key = run ? checkKey(run, msgId, ready && r) : "";
-  const open = key && plan.read(runId).checked !== key ? plan.open(items) : [];
+  const open = key && plan.read(runId).checked !== key ? plan.unlisted(runId, plan.open(items)) : [];
   if (fresh.length || open.length) {
     if (fresh.length) tasks.writeMeta(runId, { checkedTasks: [...seen, ...fresh.map((t) => t.id)].slice(-100), checkFrom: meta.checkFrom || e.startedAt });
-    if (key) plan.checked(runId, key);
+    if (key) plan.checked(runId, key, open);
     if (await check(runId, { failed: fresh, open, items, report: !!r })) return;
   }
   if (meta.checkFrom) tasks.writeMeta(runId, { checkFrom: null, failedTasks: left.map((t) => t.id) });
