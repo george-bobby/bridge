@@ -475,6 +475,24 @@ test("Source Control and new worktrees run as the chat's project's GitHub accoun
   for (const id of Object.values(ids)) await api("DELETE", `/api/projects/${id}`);
 });
 
+test("a project's heavy commands: empty until set, then named in its workers' prompt", async () => {
+  const project = (await api("GET", "/api/projects")).projects.find((p) => !p.root);
+  assert.deepEqual(project.heavy, []);
+  const sysOf = async (title) => {
+    const t = await spawnTask(title, "Nothing.\nstub:report=ready-for-review");
+    await waitFor(idle(t.taskId), 15000, "idle");
+    const line = stubLines(t.taskId).filter((l) => l.argv).pop();
+    await api("POST", `/api/runs/${t.taskId}/archive`, {});
+    return fs.readFileSync(line.argv[line.argv.indexOf("--append-system-prompt-file") + 1], "utf8");
+  };
+  assert.doesNotMatch(await sysOf("no list"), /Heavy commands/);
+  assert.equal((await api("POST", `/api/projects/${project.id}`, { heavy: Array.from({ length: 21 }, (_, i) => `gate ${i}`) })).ok, false, "at most 20");
+  const saved = (await api("POST", `/api/projects/${project.id}`, { heavy: "npm test\n  ./scripts/gate.sh   *\n\nnpm test" })).project;
+  assert.deepEqual(saved.heavy, ["npm test", "./scripts/gate.sh *"]);
+  assert.match(await sysOf("listed"), /^- Heavy commands \(`npm test`, `\.\/scripts\/gate\.sh \*`\) run only in the Mac's lane: `.+\/bin\/bridge lane -- <command>` waits for a free slot, then runs it\.$/m);
+  assert.deepEqual((await api("POST", `/api/projects/${project.id}`, { heavy: [] })).project.heavy, []);
+});
+
 test("a project's \"none\" Linear pick strips its workers' Linear steps", async () => {
   const project = (await api("GET", "/api/projects")).projects.find((p) => !p.root);
   const saved = (await api("POST", `/api/projects/${project.id}`, { linear: "NONE" })).project;

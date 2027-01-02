@@ -331,6 +331,7 @@ function systemPrompt(run, config) {
     `- Your worktree (you're in it): ${meta.worktree || "(none)"}, branch ${meta.branch || "(none)"} from ${meta.from || "the default branch"}`,
     "- A fresh worktree may need setup (dependencies, env files): follow the repo's AGENTS.md or CLAUDE.md; copy env files by name, never print them.",
     ...(ident ? [ident] : []),
+    ...(project && project.heavy && project.heavy.length ? [`- Heavy commands (${project.heavy.map((c) => `\`${c}\``).join(", ")}) run only in the Mac's lane: \`${BRIDGE} lane -- <command>\` waits for a free slot, then runs it.`] : []),
     "",
     memory.block(projects.of(run, meta)),
   ].join("\n");

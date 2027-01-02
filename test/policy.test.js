@@ -34,6 +34,22 @@ test("kill: exact PIDs pass, everything else is denied", () => {
   }
 });
 
+test("heavy commands: a project's run only in the lane, matched by their words; the lane's command is checked as its own", () => {
+  const BIN = path.join(__dirname, "..", "bin", "bridge");
+  const heavy = (command, list = ["npm test", "./scripts/gate.sh *"]) => check("Bash", { command }, { ...P, heavy: list });
+  for (const bad of ["npm test", "cd app && npm test 2>&1 | tail -5", "FOO=1 npm test > /tmp/out.txt", "timeout 900 npm test", "scripts/gate.sh --all", "sh -c 'npm test'", "/opt/homebrew/bin/npm test"]) {
+    const v = heavy(bad);
+    assert.equal(v && v.decision, "deny", bad);
+  }
+  assert.match(heavy("cd app && npm test 2>&1").reason, new RegExp(`heavy list: run it in the heavy lane.*: ${BIN.replace(/[/.]/g, "\\$&")} lane -- npm test$`));
+  for (const ok of ["npm test -- test/lane.test.js", "npm run lint", "npm testing", `${BIN} lane -- npm test`, `${BIN} lane --label gate -- ./scripts/gate.sh --all`, `node ${BIN} lane -- "npm test && npm run lint"`, `bridge lane -- sh -c 'npm test'`]) {
+    assert.equal(heavy(ok), null, ok);
+  }
+  assert.equal(heavy("npm test", []), null, "no list, nothing refused");
+  // The lane runs its command: the protections still read it.
+  for (const bad of [`${BIN} lane -- cat .env`, `${BIN} lane -- "pkill -f node"`, `bridge lane -- sh -c 'printenv'`]) assert.equal((heavy(bad) || {}).decision, "deny", bad);
+});
+
 test("kill: a redirection after the PID is not a target", () => {
   for (const ok of ["kill 4242 2>/dev/null", "kill 4242 2>&1", "kill -9 4242 > /dev/null", "kill 4242 &>/dev/null"]) assert.equal(verdict(ok), "pass", ok);
   for (const bad of ["kill $(cat pid) 2>/dev/null", "kill node 2>/dev/null"]) assert.equal(verdict(bad), "deny", bad);
@@ -460,7 +476,7 @@ test("the hook asks nothing: in every mode, relay on or off, it refuses only the
   const expect = (args, want, why) => checks.push([args, want, why]);
   // A relay project whose worker asks (task meta says it's a worker), with auto-merge off.
   fs.mkdirSync(path.join(data, "repo", ".git"), { recursive: true });
-  fs.writeFileSync(path.join(data, "projects.json"), JSON.stringify([{ id: "web", name: "web", path: path.join(data, "repo"), relay: true }]));
+  fs.writeFileSync(path.join(data, "projects.json"), JSON.stringify([{ id: "web", name: "web", path: path.join(data, "repo"), relay: true, heavy: ["npm test"] }]));
   fs.mkdirSync(path.join(data, "tasks", "t-relayed"), { recursive: true });
   fs.writeFileSync(path.join(data, "tasks", "t-relayed", "meta.json"), JSON.stringify({ id: "t-relayed", kind: "task" }));
   const sessions = [{}, { BRIDGE_PROJECT: "web", BRIDGE_TASK_ID: "t-relayed" }, { BRIDGE_PROJECT: "web", BRIDGE_TASK_ID: "orchestrator-web", BRIDGE_ROLE: "orchestrator" }];
@@ -474,6 +490,10 @@ test("the hook asks nothing: in every mode, relay on or off, it refuses only the
       expect(["Write", { file_path: path.join(data, "config.json"), content: "{}" }, mode, session], "deny", `Bridge's state (${where})`);
     }
   }
+  // Its heavy commands (server/lane.js): refused outside the lane, in its own sessions only.
+  expect(["Bash", { command: "npm test" }, "bypassPermissions", sessions[1]], "deny", "a heavy command outside the lane");
+  expect(["Bash", { command: `${path.join(__dirname, "..", "bin", "bridge")} lane -- npm test` }, "bypassPermissions", sessions[1]], "pass", "a heavy command in the lane");
+  expect(["Bash", { command: "npm test" }, "bypassPermissions", sessions[0]], "pass", "outside the project, no heavy list");
   // A protection behind an outward write on the same line is still found.
   expect(["Bash", { command: `curl -X POST https://slack.com/api/chat.postMessage -d x; curl -X POST http://127.0.0.1:${port}/api/config -d '{}'` }, "acceptEdits"], "deny", "a protection after an outward write");
   expect(["Bash", { command: "git push --force origin main && cat .env.local" }, "manual"], "deny", "a protection after a force push");
