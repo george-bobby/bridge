@@ -153,6 +153,19 @@ function sessionEnv(account) {
   return { ...ident(account), ...signIn(token(account.login, host) || SIGNED_OUT, host) };
 }
 
+/**
+ * sessionEnv as shell assignments (`quote` quotes a word), for a command you
+ * run or paste yourself: gh reads the token when it runs, so none is written
+ * out, and an account gh is signed out of gets the one GitHub refuses.
+ */
+function shellEnv(account, quote) {
+  if (!account || !account.login) return "";
+  const host = account.host || "github.com";
+  const read = `"$(${[gh(), "auth", "token", "--user", account.login, "--hostname", host].map(quote).join(" ")} 2>/dev/null || echo ${SIGNED_OUT})"`;
+  const vars = { ...ident(account), ...signIn(read, host) };
+  return Object.entries(vars).map(([k, v]) => `${k}=${v === read ? read : quote(v)}`).join(" ");
+}
+
 /** gh as a project's account (`{}` with none: gh's active one); throws when gh can't sign in as it. */
 async function ghEnv(account) {
   if (!account || !account.login || env.demo) return {};
@@ -205,4 +218,4 @@ async function gitEnv(account, dir, remotes = []) {
   return out;
 }
 
-module.exports = { list, token, tokenFor, profile, sessionEnv, ghEnv, gitEnv, transport };
+module.exports = { list, token, tokenFor, profile, sessionEnv, shellEnv, ghEnv, gitEnv, transport };

@@ -7,6 +7,7 @@ const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs");
 const path = require("path");
+const { execFileSync } = require("child_process");
 
 const PORT = 25000 + Math.floor(Math.random() * 198);
 const { tmp, DATA, REPO, ORIGIN, ENV, git, api, waitFor, meta, statusIs, idle, relay, spawnTask, stubLines, eventsOf, worker, messagesOf, ticks, release } = require("./rig")(PORT, { tick: 100 });
@@ -402,6 +403,12 @@ test("a project's GitHub account and Linear team reach its workers", async () =>
   assert.match(sys, /GitHub `alex-work`/);
   assert.match(sys, /Linear team is `WEB`/);
 
+  // The Terminal tab resumes it as the same account, reading the token from gh when it runs.
+  const { command } = await api("GET", `/api/runs/${t.taskId}/terminal`);
+  assert.doesNotMatch(command, /tok-work/, "no token written out");
+  const probe = command.slice(0, command.lastIndexOf(" claude --model")) + ` sh -c 'echo "$GH_TOKEN $GIT_AUTHOR_EMAIL $GIT_CONFIG_COUNT"'`;
+  assert.equal(execFileSync("sh", ["-c", probe], { encoding: "utf8" }).trim(), "tok-work 42+alex-work@users.noreply.github.com 4");
+
   // Linear keys are checked against the teams Bridge resolved, when it has some.
   const idFile = path.join(DATA, "identity.json");
   const before = fs.existsSync(idFile) ? fs.readFileSync(idFile, "utf8") : null;
@@ -417,6 +424,7 @@ test("a project's GitHub account and Linear team reach its workers", async () =>
   await waitFor(idle(plain.taskId), 15000, "idle");
   const l2 = fs.readFileSync(ENV.STUB_LOG, "utf8").trim().split("\n").map(JSON.parse).filter((l) => l.argv && l.env.BRIDGE_TASK_ID === plain.taskId).pop();
   assert.equal(l2.env.GH_TOKEN, ENV.GH_TOKEN, "no account: the server's own env");
+  assert.doesNotMatch((await api("GET", `/api/runs/${plain.taskId}/terminal`)).command, /GH_TOKEN/);
   assert.doesNotMatch(fs.readFileSync(l2.argv[l2.argv.indexOf("--append-system-prompt-file") + 1], "utf8"), /- This project:/);
 });
 
