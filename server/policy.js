@@ -16,6 +16,8 @@
  *  2. Bridge's own API and data folder: a session writes there only what
  *     bin/bridge sends (BRIDGE_WRITES, checkStateWrite), so it can't relax
  *     its own guard or answer its own prompts.
+ *  3. The session's project's heavy commands (`heavy`, server/projects.js)
+ *     outside the heavy lane: `bridge lane -- <command>` (server/lane.js).
  *
  * check() also sorts destructive git and outward writes into categories, for
  * whoever answers a prompt the agent itself raised: relay (server/relay.js
@@ -276,7 +278,8 @@ function checkPs(t) {
 
 const ENVFILE = /(^|\/)\.env(\.(?!example$|sample$|template$)[^/\s]+)?$/;
 
-function checkBash(cmd, policy, branchAt = NO_BRANCH) {
+/** `laned`: the command runs inside `bridge lane`, so its project's heavy commands pass. */
+function checkBash(cmd, policy, branchAt = NO_BRANCH, laned = false) {
   const c = withoutBriefs(String(cmd || "")).replace(/\\\r?\n/g, " ");
 
   // Anything piping into kill, or killing whatever a substitution printed.
@@ -310,17 +313,29 @@ function checkBash(cmd, policy, branchAt = NO_BRANCH) {
       const v = checkKill(t);
       if (v) return v;
     }
+    // `bridge lane -- <command>`: the command is judged as its own, in the lane (a single argument runs in sh).
+    const b = base === "node" && path.basename(t[1] || "") === "bridge" ? 1 : 0;
+    if (path.basename(t[b]) === "bridge" && t[b + 1] === "lane") {
+      const k = t.indexOf("--");
+      const v = k > 0 && t[k + 1] ? checkBash(t.length === k + 2 ? t[k + 1] : t.slice(k + 1).join(" "), policy, branchAt, true) : null;
+      if (v) return v;
+    }
+    const heavy = !laned && heavyOf(t, policy.heavy);
+    if (heavy) {
+      const run = withoutRedirects(t).join(" ");
+      return deny(`\`${run}\` is on this project's heavy list: run it in the heavy lane, where every session's heavy commands wait for a free slot instead of swapping the Mac: ${BRIDGE_BIN} lane -- ${run}`, "heavy");
+    }
     if (base === "printenv") return deny("printenv prints secret values. To check a variable, print its name and length: echo ${#VAR}.");
     // A shell given a string, or eval: judge the string as its own command line.
     if (["bash", "sh", "zsh", "dash", "ksh"].includes(base)) {
       const k = t.findIndex((a, i) => i > 0 && /^-[a-z]*c[a-z]*$/.test(a));
       if (k > 0 && t[k + 1]) {
-        const v = checkBash(t[k + 1], policy, branchAt);
+        const v = checkBash(t[k + 1], policy, branchAt, laned);
         if (v) return v;
       }
     }
     if (base === "eval" && t.length > 1) {
-      const v = checkBash(t.slice(1).join(" "), policy, branchAt);
+      const v = checkBash(t.slice(1).join(" "), policy, branchAt, laned);
       if (v) return v;
     }
     if (base === "env" && (t.length === 1 || t.slice(1).every((a) => a.startsWith("-") || ASSIGN.test(a)))) {
@@ -382,6 +397,39 @@ function checkBash(cmd, policy, branchAt = NO_BRANCH) {
 }
 
 const HTTP_TOOLS = ["curl", "wget", "http", "https", "xh"];
+
+/** A command's words without its redirects (`2>&1`, `> out.txt`) or a `timeout <duration>` in front. */
+function withoutRedirects(t) {
+  const out = [];
+  for (let i = 0; i < t.length; i++) {
+    if (/^(\d*|&)(>>?|<)(&\d+|&-)?$/.test(t[i])) i++;
+    else if (!/^(\d*|&)(>>?|<)/.test(t[i])) out.push(t[i]);
+  }
+  if (["timeout", "gtimeout"].includes(path.basename(out[0] || ""))) {
+    let j = 1;
+    while (out[j] && out[j].startsWith("-")) j += /^-[sk]$/.test(out[j]) ? 2 : 1;
+    return out.slice(j + 1);
+  }
+  return out;
+}
+
+/**
+ * The entry of `list` (a project's heavy commands) that command words `t`
+ * match, or "": the same words, the first compared by file name (`npm`,
+ * `./scripts/gate.sh`), and any arguments after them when the entry ends in `*`.
+ */
+function heavyOf(t, list) {
+  if (!list || !list.length) return "";
+  const w = withoutRedirects(t);
+  for (const entry of list) {
+    const e = tokens(String(entry));
+    const any = e[e.length - 1] === "*";
+    const want = any ? e.slice(0, -1) : e;
+    if (!want.length || w.length < want.length || (!any && w.length !== want.length)) continue;
+    if (want.every((x, i) => (i ? x === w[i] : path.basename(x) === path.basename(w[0])))) return entry;
+  }
+  return "";
+}
 
 /** `~` and `$HOME`, which the shell expands and `expand` (assignments only) doesn't. */
 const home = (p) => String(p).replace(/^(~|\$\{?HOME\}?)(?=\/|$)/, os.homedir());
@@ -1084,10 +1132,10 @@ function sessionRelay(project, task) {
  * relay covers the session, read from its project and task. `protect`: only
  * the protections (guard()).
  */
-function check(toolName, toolInput = {}, { policy = loadPolicy(), project = sessionProject(), auto = (project && project.auto) || {}, role: who = process.env.BRIDGE_ROLE || "", task = process.env.BRIDGE_TASK_ID || "", relay: on = sessionRelay(project, task), branchAt = NO_BRANCH, bypass = false, protect = false } = {}) {
+function check(toolName, toolInput = {}, { policy = loadPolicy(), project = sessionProject(), auto = (project && project.auto) || {}, role: who = process.env.BRIDGE_ROLE || "", task = process.env.BRIDGE_TASK_ID || "", relay: on = sessionRelay(project, task), heavy = (project && project.heavy) || [], branchAt = NO_BRANCH, bypass = false, protect = false } = {}) {
   role = who;
   taskId = task;
-  policy = { ...policy, autoMerge: !!(auto && auto.merge), relay: !!on, bypass: !!bypass, protect: !!protect };
+  policy = { ...policy, autoMerge: !!(auto && auto.merge), relay: !!on, bypass: !!bypass, protect: !!protect, heavy };
   const name = String(toolName || "");
   const input = toolInput || {};
   if (name === "Bash") return checkBash(input.command, policy, branchAt);
@@ -1106,10 +1154,11 @@ function check(toolName, toolInput = {}, { policy = loadPolicy(), project = sess
 /**
  * What the guard hook refuses before a tool call runs, in every mode: the
  * rails (printing secrets, killing by pattern, `rm -r` of a home or root)
- * and Bridge's own API and data folder. null for everything else, which the
- * session's own permission mode decides. Reads no config, projects or meta:
- * none of that changes a protection.
+ * Bridge's own API and data folder, and the session's project's heavy
+ * commands outside the lane. null for everything else, which the session's
+ * own permission mode decides. Reads no config or meta, and of the project
+ * only its heavy list: nothing else changes a protection.
  */
-const guard = (toolName, toolInput = {}) => check(toolName, toolInput, { policy: DEFAULT_POLICY, project: null, relay: false, protect: true });
+const guard = (toolName, toolInput = {}) => check(toolName, toolInput, { policy: DEFAULT_POLICY, project: null, relay: false, heavy: (sessionProject() || {}).heavy || [], protect: true });
 
 module.exports = { check, guard, pushBranch, sessionRefusal, segments, tokens, DEFAULT_POLICY, BRIDGE_WRITES, ORCHESTRATOR_WRITES };
