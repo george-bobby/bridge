@@ -291,6 +291,22 @@ test("only a change to what the server runs restarts it: an app or scripts relea
   assert.strictEqual(planAt().restart, false);
   fs.writeFileSync(staleFile, ".env\n");
   assert.strictEqual(planAt().restart, true, "what changed on disk since it started");
+
+  // A merge that changes only the job launchd runs it as (its ProcessType, say) restarts it too.
+  fs.writeFileSync(staleFile, "");
+  serve("HEAD");
+  fs.mkdirSync(path.join(clone, "scripts"), { recursive: true });
+  fs.writeFileSync(path.join(clone, "scripts", "launchd.plist"), "job\n");
+  git(clone, "add", "scripts/launchd.plist");
+  git(clone, "commit", "-qm", "job only");
+  git(clone, "push", "-q", "origin", "main");
+  git(clone, "reset", "-q", "--hard", "HEAD~1");
+  assert.strictEqual(planAt().restart, true, "the job launchd runs it as");
+});
+
+test("launchd runs the server unthrottled, as it does an app", () => {
+  const plist = fs.readFileSync(path.join(__dirname, "..", "scripts", "launchd.plist"), "utf8");
+  assert.match(plist, /<key>ProcessType<\/key>\s*<string>Interactive<\/string>/);
 });
 
 test("the check reads as gh's active account and says plainly whether it can see the repo", { skip }, async (t) => {

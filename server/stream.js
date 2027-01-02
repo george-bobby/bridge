@@ -137,6 +137,12 @@ const FAILURES = {
  *  agent's error that is the reply itself. */
 const failure = (subtype) => FAILURES[subtype] || "";
 
+/** How long a reply's changes wait before the run file is written again:
+ *  each write is the whole transcript on the one thread every chat shares
+ *  (a long chat's, megabytes, takes hundreds of ms on a busy Mac), so ten
+ *  times what the last took, from 600ms to 5s. */
+const flushWait = (lastMs) => Math.min(5000, Math.max(600, 10 * (lastMs || 0)));
+
 function wire(child, runId, msgId, kind, gate = null) {
   // Required late: server/jobs.js requires this module.
   const { checkpointTurn, lostSession, drain, queueChanged, flushSteers, answerAsk } = require("./jobs");
@@ -160,11 +166,14 @@ function wire(child, runId, msgId, kind, gate = null) {
 
   // The run as this turn last wrote it, with the file's stamp after that
   // write: until something else writes the file, a flush updates it in memory
-  // rather than parsing a transcript that can be megabytes every 600ms.
+  // rather than parsing a transcript that can be megabytes at every flush.
   let held = null;
+  let wrote = 0; // how long the last write took (ms): the debounce after it (flushWait)
   const current = () => (held && held.stamp === store.runStamp(runId) ? held.run : store.loadRun(runId));
   const save = (run) => {
+    const t = Date.now();
     store.saveRun(run);
+    wrote = Date.now() - t;
     held = { run, stamp: store.runStamp(runId) };
   };
 
@@ -195,12 +204,12 @@ function wire(child, runId, msgId, kind, gate = null) {
   const patch = (fn) => {
     if (!live) return;
     fn(live);
-    if (!pendingWrite) pendingWrite = setTimeout(flush, 600);
+    if (!pendingWrite) pendingWrite = setTimeout(flush, flushWait(wrote));
   };
 
   /** Change the message *and* the run around it, on disk, now. For the two
    *  terminal paths, and for asks — all of which must survive a reload rather
-   *  than sit in the 600ms debounce window. */
+   *  than sit in the debounce window (flushWait). */
   const commit = (fn) => {
     clearTimeout(pendingWrite);
     pendingWrite = null;
@@ -304,7 +313,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       if (prev) {
         task = taskOf(prev[1], key);
         fn(task, prev[1]);
-        if (!pendingWrite) pendingWrite = setTimeout(flush, 600);
+        if (!pendingWrite) pendingWrite = setTimeout(flush, flushWait(wrote));
         bus.broadcast("delta", { runId, msgId: prev[0], seq: ++deltaSeq, task: task.id, record: task });
         return;
       }
@@ -1484,4 +1493,4 @@ function describeTool(block) {
   }
 }
 
-module.exports = { wire, writeLine, addLiveStep, flushLive };
+module.exports = { wire, writeLine, addLiveStep, flushLive, flushWait };

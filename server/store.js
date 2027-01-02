@@ -242,7 +242,7 @@ const DEFAULT_CONFIG = {
   followup: { ...DEFAULT_JOB_OPTS },
 };
 
-/** Run files are rewritten every 600ms while a turn streams and can run to
+/** Run files are rewritten every 0.6-5s while a turn streams and can run to
  *  megabytes: written compact, which is a third smaller and quicker to
  *  serialise than the indented form config.json keeps for hand-editing. */
 const writeRun = (run) => {

@@ -33,6 +33,12 @@
   <key>KeepAlive</key>
   <true/>
 
+  <!-- Without it launchd throttles the job's CPU and I/O, and every session
+       it starts with it: on a loaded Mac each agent, hook and MCP server then
+       starts two to three times slower than it would from a terminal. -->
+  <key>ProcessType</key>
+  <string>Interactive</string>
+
   <key>WorkingDirectory</key>
   <string>__PROJ__</string>
 
