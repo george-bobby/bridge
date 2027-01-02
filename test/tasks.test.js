@@ -151,6 +151,26 @@ test("a For-you bullet that's a note for the orchestrator or another worker is o
   ]);
 });
 
+test("a For-you heading over a list, or a line that only tells you something, is a note, never a to-do", () => {
+  // Seen: a report under relay filed each of these three as a to-do.
+  const seen = [
+    "The lane plan is in the artifact `lane.html`. `bridge lane -- <command>` queues heavy commands for a machine-wide slot. A queued command waits without spending tokens, and the guard refuses a listed one outside the lane.",
+    "Decisions, recommended first:\n- Slots: 2 by default, adjustable in Settings, or 1.\n- Your own terminals stay outside the lane.",
+    "The load average is about 52 to 65 again, which is what the lane is for.",
+  ];
+  const actions = [
+    "Turn on Apple Pay in the Stripe dashboard (Settings › Payment methods) before #482 ships: the button stays hidden until it is on.",
+    "Add these to .env:\n- CACHE_TOKEN\n- CDN_KEY",
+    "The gh CLI isn't signed in: run `gh auth login`.",
+    "The doc is ready: review it before Friday.",
+    "The staging token expires tomorrow.",
+    "Drag the sidebar's edge once in this build, then double-click it.",
+  ];
+  const r = parseReport(`## For you\n${[...seen, ...actions].map((b) => `- ${b.replace(/\n/g, "\n  ")}`).join("\n")}\n`);
+  assert.deepEqual(r.yours, actions);
+  assert.deepEqual(r.notes, seen);
+});
+
 test("a task's title skips a pasted file path in front of the ask", () => {
   const tasks = require("../server/tasks");
   assert.strictEqual(tasks.titleFrom("/Users/me/Downloads/CleanShot 2026-11-27 at 12.54.57 AM.png\n\nLet me reorder projects"), "Let me reorder projects");

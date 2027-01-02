@@ -233,8 +233,40 @@ const forOthers = (b) => FOR_OTHERS.test(String(b || "").split("\n")[0].replace(
  * bullet that leads with something else.
  */
 const FOLLOW_THROUGH = /^(?:(?:ci|checks?|merge|pr|pull request)(?:\s+(?:and|&)\s+(?:ci|checks?|merge|rebase))?\s*:|(?:re-?run|retry|re-?trigger|rebase|merge|squash[- ]merge)\b|(?:watch|wait (?:for|on)|check|monitor|answer|resolve|address|reply to)\b[^.;:]{0,80}\b(?:ci|checks?|pipelines?|builds?|workflows?|bot threads?|review threads?|review comments?))/i;
-const ONLY_YOU = /\b(?:sign(?:ed|s)? ?in|log ?in|login|token|api key|secrets?|passwords?|credentials?|install|restart|npm run app|settings ›|approv|code[- ]owners?|ask (?:the|a|an|your)\b|permissions?|access|invite|billing|deploy|prod(?:uction)?|backfill)/i;
+const ONLY_YOU = /(?:\b(?:sign(?:ed|s)? ?in|log ?in|login|token|api key|secrets?|passwords?|credentials?|install|restart|npm run app|settings ›|approv|code[- ]owners?|ask (?:the|a|an|your)\b|permissions?|access|invite|billing|deploy|prod(?:uction)?|backfill)|\.env|_(?:token|key|secret))/i;
 const delegated = (b) => FOLLOW_THROUGH.test(String(b || "").split("\n")[0].replace(/[*_`]/g, "").trim()) && !ONLY_YOU.test(String(b || ""));
+
+/** Something only a person can do (sign in, a token, install, restart, approve, deploy…): relay on, the only For-you bullet still yours. */
+const onlyYou = (b) => ONLY_YOU.test(String(b || ""));
+
+// Whole words only: "without spending tokens" holds no token of yours.
+const ONLY_YOU_WORD = new RegExp(`${ONLY_YOU.source}\\b`, "i");
+const ACTION = /^(?:run|re-?run|add|set|sign|log|install|restart|approve|rotate|renew|turn|enable|disable|open|click|merge|review|check|update|upgrade|grant|invite|ask|tell|reply|answer|decide|pick|choose|confirm|delete|remove|revoke|create|deploy|give|put|paste|copy|move|drag|try|test|visit|go|email|request|accept|pay|buy|read|look|get|make|keep|use|start|stop|send|post|file|fix|discard|drop|close|reopen)\b/i;
+/** Whether any clause of a bullet tells someone to do something ("…: run gh auth login", "…, then merge it"). */
+const acts = (b) => String(b || "").replace(/[*_`]/g, "").split(/[.;:!?]\s+|,?\s+then\s+|\n/).some((c) => ACTION.test(c.replace(/^[-*\d.)\s]+/, "").trim()));
+
+/**
+ * A For-you bullet that is only a heading over a list ("Decisions, recommended
+ * first:" and its sub-bullets): no action itself, so never one to-do. One that
+ * leads with what to do ("Add these to .env:") or needs you stays yours.
+ */
+function heading(b) {
+  const lines = String(b || "").split("\n");
+  const first = lines[0].replace(/[*_`]/g, "").trim();
+  return /:$/.test(first) && lines.slice(1).some((l) => l.trim()) && !ACTION.test(first) && !ONLY_YOU_WORD.test(String(b));
+}
+
+/**
+ * A For-you bullet that only tells you something ("The load average is about
+ * 52 to 65 again", "The plan is in the artifact lane.html"): a statement with
+ * nothing to do in it, no question and nothing only you can do. One of the
+ * report's Notes, never a to-do.
+ */
+const FYI = /^(?:the|this|that|these|those|it|its|it's|there|a|an|i|we|my|our|both|each)\b/i;
+function fyi(b) {
+  const t = String(b || "").replace(/[*_`]/g, "").trim();
+  return FYI.test(t) && !/\?|\b(?:you|your|please)\b/i.test(t) && !acts(t) && !ONLY_YOU_WORD.test(t);
+}
 
 /**
  * Parse the report contract.
@@ -315,8 +347,9 @@ function parseReport(text) {
     // Only what's still open: a "None…" lead-in's bullets, statements and decisions already taken file nothing.
     questions: nothing(lead(pick("open questions", "questions"))) ? [] : bullets(pick("open questions", "questions")).filter(asksOpen),
     actions: bullets(pick("action requests", "actions")),
-    yours: bullets(pick("for you")).filter((b) => !forOthers(b)),
-    notes: [...bullets(pick("notes")), ...bullets(pick("for you")).filter(forOthers)],
+    // A heading or an FYI under For you is a note too: nothing in it is yours to do.
+    yours: bullets(pick("for you")).filter((b) => !forOthers(b) && !heading(b) && !fyi(b)),
+    notes: [...bullets(pick("notes")), ...bullets(pick("for you")).filter((b) => forOthers(b) || heading(b) || fyi(b))],
     sections,
   };
 }
@@ -972,6 +1005,7 @@ module.exports = {
   askText,
   asking,
   delegated,
+  onlyYou,
   nothing,
   decisions,
   addDecision,

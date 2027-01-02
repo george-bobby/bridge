@@ -60,6 +60,36 @@ test("handled asks and to-dos are in Activity, tagged with who settled them as i
   assert.deepEqual(gone.map((x) => [x.dismissed, x.doneBy]), [[true, undefined], [true, undefined]]);
 });
 
+test("relay on, only a For-you line only you can do is your to-do: the orchestrator gets the rest, and an FYI is a note either way; its tick-off refreshes the Inbox", async (t0) => {
+  const project = await relay(true);
+  t0.after(() => relay(false));
+  const orch = `orchestrator-${project.id}`;
+  const todosOf = async (id) => (await api("GET", "/api/inbox")).todos.filter((x) => x.taskId === id).map((x) => x.text);
+  const bullets = "stub:you=Sign in to the docs server again.\nstub:you=Drag the sidebar's edge once in this build, then double-click it.\nstub:you=The load average is about 60 again.";
+  const r = await spawnTask("for you relayed", `stub:report=ready-for-review\n${bullets}`);
+  await waitFor(async () => (await todosOf(r.taskId)).length > 0, 15000, "its to-do");
+  assert.deepEqual(await todosOf(r.taskId), ["Sign in to the docs server again."]);
+  const said = await waitFor(async () => (await api("GET", `/api/runs/${orch}`)).run.messages.find((m) => m.role === "relay" && m.text.includes(r.taskId)), 15000, "the orchestrator has the rest");
+  assert.match(said.text, /for Alex, per the worker \(yours to handle; `todo` only what only they can do\):\n- Drag the sidebar's edge once in this build, then double-click it\./);
+  assert.match(said.text, /notes:\n- The load average is about 60 again\./);
+  assert.match(said.text, /for Alex to do: 1 \(to-dos in the Inbox\)/);
+  await waitFor(idle(orch), 15000, "orchestrator idle");
+
+  // The orchestrator ticks it off: the Inbox hears at once, without it.
+  const key = (await api("GET", "/api/inbox")).todos.find((x) => x.taskId === r.taskId).key;
+  const sse = await listen();
+  t0.after(() => sse.stop());
+  assert.equal((await api("POST", "/api/todos/done", { key, by: orch })).todo.doneBy, "orchestrator");
+  await waitFor(() => sse.seen.some((e) => e.name === "inbox" && !e.data.todos.some((x) => x.key === key)), 5000, "an inbox event without it");
+  await relay(false);
+
+  // Relay off: the manual check is yours too; the FYI still isn't.
+  const off = await spawnTask("for you off", `stub:report=ready-for-review\n${bullets}`);
+  await waitFor(async () => (await todosOf(off.taskId)).length > 0, 15000, "its to-dos");
+  assert.deepEqual(await todosOf(off.taskId), ["Sign in to the docs server again.", "Drag the sidebar's edge once in this build, then double-click it."]);
+  await waitFor(idle(off.taskId), 10000, "idle");
+});
+
 test("relay: one switch per project; Bridge takes the recommended option, the orchestrator runs the rest, both logged in Activity, never asked", async () => {
   // Outcomes go to the orchestrator of the task's project (the scratch repo's).
   // Earlier tests give the same orchestrator turns: count only this test's.
