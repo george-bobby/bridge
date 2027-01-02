@@ -110,6 +110,16 @@ test("a resumed Cursor chat's stored mode is set to the chat's: Run Everything d
   conn.close();
   assert.throws(() => history.cursorMode(id, "allowlist"), "a row it can't read isn't taken as already set");
   assert.strictEqual(history.cursorMode("no-such-chat", "allowlist"), false, "no chat, nothing to set");
+  // A store it can't look up isn't taken as missing.
+  const locked = path.join(home, ".cursor", "chats", "locked-workspace");
+  fs.mkdirSync(locked, { recursive: true });
+  fs.chmodSync(locked, 0o000);
+  try {
+    assert.throws(() => history.cursorMode("no-such-chat", "allowlist"), /EACCES/);
+  } finally {
+    fs.chmodSync(locked, 0o755);
+    fs.rmSync(locked, { recursive: true, force: true });
+  }
 });
 
 test("a chat Bridge already has is marked with its run", () => {

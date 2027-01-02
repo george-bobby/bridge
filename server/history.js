@@ -557,13 +557,29 @@ function cursorMeta(db) {
  * (jobs.launchAgent) the row is set to the chat's mode (server/modes.js):
  * Auto-review as Allowlist, which `--auto-review` then raises only where the
  * classifier is available (else Cursor falls back to Allowlist). True when
- * it changed, false when it matched or there's no row to set; a row it can't
- * read or write throws.
+ * it changed, false when it matched or the chat has no store; a store it
+ * can't look up, read or write throws.
  */
 function cursorMode(id, mode) {
+  if (!id) return false;
   const m = sqliteModule();
-  if (!m || !id) return false;
-  const db = ls(cursorDir()).map((h) => path.join(cursorDir(), h.name, id, "store.db")).find((f) => stat(f));
+  if (!m) throw new Error("node:sqlite is unavailable");
+  // Only a store that isn't there is missing: any other error finding it throws.
+  const absent = (e) => e.code === "ENOENT" || e.code === "ENOTDIR";
+  let homes = [];
+  try {
+    homes = fs.readdirSync(cursorDir(), { withFileTypes: true });
+  } catch (e) {
+    if (!absent(e)) throw e;
+  }
+  const db = homes.map((h) => path.join(cursorDir(), h.name, id, "store.db")).find((f) => {
+    try {
+      return !!fs.statSync(f);
+    } catch (e) {
+      if (absent(e)) return false;
+      throw e;
+    }
+  });
   if (!db) return false;
   const want = { mode: mode === "plan" ? "plan" : mode === "ask" ? "search" : "default", approvalMode: mode === "run-everything" ? "unrestricted" : "allowlist", isRunEverything: mode === "run-everything" };
   let conn;
