@@ -7,20 +7,25 @@ import SwiftUI
 // overloaded Mac (the feed's `load`), and schedules aimed at it. The
 // background strip over the composer (Tasks.swift) lists them beside the
 // subagents and background commands; an orchestrator's covers its scope.
-// A watch is quiet status: a still mark, never a live one.
+// A watch is quiet status: a still mark, live only while a PR's checks run.
 
 struct Watch: Identifiable, Hashable {
     enum Kind: String { case pr, retry, stuck, load, schedule }
+    /// A PR's head commit CI, as the last look found it.
+    enum Checks { case none, running, passed, failed }
     let kind: Kind
     let runId: String
     let key: String
     var id: String { "\(kind.rawValue)|\(runId)|\(key)" }
-    /// "PR #482: feat(checkout): …", "Retrying once Codex answers".
+    /// "feat(checkout): …" (a PR's title, its number apart), "Retrying once Codex answers".
     let title: String
-    /// What it reads now: "Checks passed · waiting for a review" (where one is required).
+    /// What it reads now: "7 checks passed · waiting for a review" (where one is required).
     let status: String
-    /// What Bridge does about it, in a sentence.
-    let does: String
+    /// What Bridge does about it, in a sentence: the row's tooltip (a PR's is the section's).
+    var does = ""
+    var number = 0
+    var draft = false
+    var checks = Checks.none
     /// When it looks next (seconds since 1970; 0 for no set time) and what that look is.
     var next: Double = 0
     var nextLabel = ""
@@ -43,12 +48,22 @@ struct Watch: Identifiable, Hashable {
         }
     }
 
-    var tone: Color { kind == .stuck || kind == .load ? T.orange : T.accent }
+    /// A PR's is GitHub's open (green) or draft (grey); its checks ride on the mark.
+    var tone: Color {
+        switch kind {
+        case .pr: return draft ? T.text3 : T.green
+        case .stuck, .load: return T.orange
+        case .retry, .schedule: return T.accent
+        }
+    }
+
+    /// Stuck turns and heavy sessions read in orange.
+    var alarm: Bool { kind == .stuck || kind == .load }
 
     /// The strip's words for it alone: "watching PR #482".
     var phrase: String {
         switch kind {
-        case .pr: return "watching " + (title.split(separator: ":").first.map(String.init) ?? title)
+        case .pr: return "watching PR #\(number)"
         case .retry: return String(title.prefix(1)).lowercased() + String(title.dropFirst())
         case .stuck: return hung ? "command looks hung" : "turn looks stuck"
         case .load: return "heavy on a busy Mac"
@@ -72,6 +87,13 @@ struct Watch: Identifiable, Hashable {
         let n = all.filter { $0.kind == k }.count, rest = all.count - n
         return "watching \(n == 1 ? "1 \(one)" : "\(n) \(many)")" + (rest > 0 ? " and \(rest) more" : "")
     }
+
+    /// The watched PRs' checks in a few words, beside the strip's line: "2 failing · 1 running".
+    static func tally(_ all: [Watch]) -> String {
+        let prs = all.filter { $0.kind == .pr }
+        let failed = prs.filter { $0.checks == .failed }.count, running = prs.filter { $0.checks == .running }.count
+        return [failed > 0 ? "\(failed) failing" : "", running > 0 ? "\(running) running" : ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
 }
 
 // MARK: - From what the server sends
@@ -83,9 +105,11 @@ extension Watch {
         let auto = j["auto"].array.map(\.string)
         return Watch(
             kind: .pr, runId: j["runId"].string, key: j["url"].string.isEmpty ? "\(n)" : j["url"].string,
-            title: "PR #\(n)" + (j["title"].string.isEmpty ? "" : ": \(j["title"].string)"),
+            title: j["title"].nonEmpty ?? "Pull request",
             status: error.isEmpty ? prStatus(j) : error,
-            does: "Wakes this chat when its checks finish or someone else reviews it",
+            number: n,
+            draft: j["draft"].bool,
+            checks: checkState(j),
             next: lookedAt > 0 && every > 0 ? (lookedAt + every) / 1000 : 0,
             nextLabel: "Next look",
             url: j["url"].string,
@@ -93,23 +117,35 @@ extension Watch {
         )
     }
 
+    static func checkState(_ j: JSON) -> Checks {
+        switch j["checks"].string {
+        case "PENDING", "EXPECTED": return .running
+        case "SUCCESS": return .passed
+        case "FAILURE", "ERROR": return .failed
+        default: return .none
+        }
+    }
+
+    /// What matters first: "1 of 92 checks failed · cursor reviewed it", "Draft · 5 of 8 checks running".
     static func prStatus(_ j: JSON) -> String {
         let c = j["counts"]
         let total = c["pass"].int + c["fail"].int + c["pending"].int + c["skipped"].int
-        let checks: String
-        switch j["checks"].string {
-        case "PENDING", "EXPECTED": checks = c["pending"].int > 0 ? "Checks running (\(c["pending"].int) pending)" : "Checks running"
-        case "SUCCESS": checks = "Checks passed"
-        case "FAILURE", "ERROR": checks = total > 0 ? "Checks failed (\(c["fail"].int) of \(total))" : "Checks failed"
-        default: checks = "No checks yet"
+        func of(_ n: Int, _ what: String) -> String { n > 0 ? "\(n) of \(total) \(total == 1 ? "check" : "checks") \(what)" : "Checks \(what)" }
+        let ci: String
+        switch checkState(j) {
+        case .running: ci = of(c["pending"].int, "running")
+        case .passed: ci = c["pass"].int > 0 ? "\(c["pass"].int) \(c["pass"].int == 1 ? "check" : "checks") passed" : "Checks passed"
+        case .failed: ci = of(c["fail"].int, "failed")
+        case .none: ci = "No checks yet"
         }
+        let lead = j["draft"].bool ? "Draft · \(ci)" : ci
         let r = j["review"], by = r["by"].string
         // No review yet: waiting for one only where GitHub requires it.
-        if by.isEmpty { return j["decision"].string == "REVIEW_REQUIRED" ? "\(checks) · waiting for a review" : checks }
+        if by.isEmpty { return j["decision"].string == "REVIEW_REQUIRED" ? "\(lead) · waiting for a review" : lead }
         let review = r["state"].string == "CHANGES_REQUESTED" ? "\(by) asked for changes"
             : r["state"].string == "APPROVED" ? "approved by \(by)"
             : "\(by) reviewed it"
-        return "\(checks) · \(review)"
+        return "\(lead) · \(review)"
     }
 
     /// A failed turn Bridge runs again once its agent answers.
@@ -193,7 +229,8 @@ extension AppModel {
 
 // MARK: - Pieces
 
-/// A watch's mark: what it watches, in a still tile.
+/// A watch's mark: what it watches, in a tile of its state; a PR's checks
+/// in its corner, as TaskMark rings a task's (live while they run).
 struct WatchMark: View {
     let watch: Watch
     var size: CGFloat = 26
@@ -206,24 +243,43 @@ struct WatchMark: View {
             Image(systemName: watch.icon).font(T.ui(size * 0.44, .medium)).foregroundStyle(tone)
         }
         .frame(width: size.z, height: size.z)
+        .overlay(alignment: .bottomTrailing) { badge }
+    }
+
+    @ViewBuilder var badge: some View {
+        if watch.kind == .pr && watch.checks != .none {
+            Group {
+                switch watch.checks {
+                case .running: LiveIcon(size: size * 0.42)
+                case .failed: Image(systemName: "xmark.circle.fill").font(T.ui(size * 0.4, .bold)).foregroundStyle(T.red)
+                default: Image(systemName: "checkmark.circle.fill").font(T.ui(size * 0.4, .bold)).foregroundStyle(T.green)
+                }
+            }
+            .background(Circle().fill(T.panel).padding(-1.5.z))
+            .offset(x: 3.z, y: 3.z)
+        }
     }
 }
 
 /// "Next look in 18s", ticking while it's on screen (only in the open list).
 struct WatchNext: View {
     let watch: Watch
+    var font = T.ui(11.5)
+    var color = T.text2
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
             Text(verbatim: "\(watch.nextLabel) \(Watch.countdown(watch.next, now: ctx.date))")
-                .font(T.ui(11.5)).foregroundStyle(T.text2).monospacedDigit().lineLimit(1)
+                .font(font).foregroundStyle(color).monospacedDigit().lineLimit(1)
         }
     }
 }
 
-/// One watch in the strip's list. In an orchestrator's list it names its
-/// chat and opens it; in a chat's a PR opens in GitHub and a schedule in its
-/// editor; a stuck turn has Resume and Dismiss.
+/// One watch in the strip's list, two lines. In an orchestrator's list it
+/// leads with its chat and opens it (a PR's title moves to the tooltip: it
+/// mostly repeats the chat's); in a chat's a PR opens in GitHub and a
+/// schedule in its editor; a stuck turn has Resume and Dismiss. A PR's
+/// next look is the section's, not the row's: one look reads them all.
 struct WatchRow: View {
     @Environment(AppModel.self) var model
     let watch: Watch
@@ -236,6 +292,9 @@ struct WatchRow: View {
     var rollup: Bool { watch.runId != scope }
     var clickable: Bool { rollup || !watch.url.isEmpty || watch.schedule != nil }
 
+    var isPR: Bool { watch.kind == .pr }
+    var menu: Bool { isPR && !watch.url.isEmpty }
+
     var body: some View {
         HStack(alignment: .top, spacing: 10.z) {
             WatchMark(watch: watch, size: 26)
@@ -244,37 +303,83 @@ struct WatchRow: View {
             trailing
         }
         .padding(.horizontal, 9.z).padding(.vertical, 8.z)
+        .frame(minHeight: 50.z)
         .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(hover.v && clickable ? T.selected : .clear))
         .contentShape(Rectangle())
         .onTapGesture { act() }
         .hoverBox(hover)
-        .help(rollup ? "Open the session" : watch.help)
+        .help(tooltip)
+        .contextMenu { if menu { menuItems } }
         .disabled(busy.v)
+    }
+
+    /// What it does, then what a click does; in an orchestrator's list a PR's title leads.
+    var tooltip: String {
+        [rollup && isPR ? "PR #\(watch.number): \(watch.title)" : "", watch.does, rollup ? "Open the session" : watch.help]
+            .filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
     var words: some View {
         VStack(alignment: .leading, spacing: 2.z) {
             if rollup {
-                Text(model.sessions.first { $0.id == watch.runId }?.title ?? "Session").font(T.ui(11, .medium)).foregroundStyle(T.text3).lineLimit(1)
+                Text(model.sessions.first { $0.id == watch.runId }?.title ?? "Session").font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1)
+            } else {
+                title
             }
-            Text(watch.title).font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1).truncationMode(.tail)
-            Text(watch.status).font(T.ui(11.5)).foregroundStyle(watch.kind == .stuck || watch.kind == .load ? T.orange : T.text2).lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(watch.does).font(T.ui(11)).foregroundStyle(T.text3).lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: 5.z) {
+                if rollup && isPR { number }
+                Text(rollup && !isPR ? "\(watch.title) · \(watch.status)" : watch.status)
+                    .font(T.ui(11.5)).foregroundStyle(watch.alarm ? T.orange : T.text2)
+                    .lineLimit(isPR || watch.kind == .schedule ? 1 : 2).truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if watch.kind == .stuck && !rollup { stuckActions.padding(.top, 4.z) }
         }
     }
 
+    /// "#482 feat(checkout): …" for a PR, its number as the sidebar's badges show it.
+    var title: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5.z) {
+            if isPR { number }
+            Text(watch.title).font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1).truncationMode(.tail)
+        }
+    }
+
+    var number: some View {
+        Text(verbatim: "#\(watch.number)").font(T.ui(11.5, .medium)).foregroundStyle(T.text3).monospacedDigit().fixedSize()
+    }
+
     @ViewBuilder var trailing: some View {
-        VStack(alignment: .trailing, spacing: 3.z) {
-            if watch.next > 0 { WatchNext(watch: watch) }
-            if !watch.extra.isEmpty { Text(watch.extra).font(T.ui(11)).foregroundStyle(T.text3).lineLimit(1) }
+        let next = watch.next > 0 && !isPR
+        if next || !watch.extra.isEmpty {
+            VStack(alignment: .trailing, spacing: 3.z) {
+                if next { WatchNext(watch: watch) }
+                if !watch.extra.isEmpty { Text(watch.extra).font(T.ui(11)).foregroundStyle(T.text3).lineLimit(1) }
+            }
+            .fixedSize()
         }
-        .fixedSize()
-        if clickable {
-            Image(systemName: "arrow.up.right").font(T.ui(10, .semibold)).foregroundStyle(hover.v ? T.text2 : T.text3).padding(.top, 2.z)
+        if menu {
+            // Centred on the title's line, as the arrow alone is.
+            HStack(spacing: 4.z) {
+                MoreMenu(help: "More", size: B.small) { menuItems }
+                    .opacity(hover.v ? 1 : 0).allowsHitTesting(hover.v)
+                arrow
+            }
+            .padding(.top, -3.z)
+        } else if clickable {
+            arrow.padding(.top, 2.z)
         }
+    }
+
+    var arrow: some View {
+        Image(systemName: "arrow.up.right").font(T.ui(10, .semibold)).foregroundStyle(hover.v ? T.text2 : T.text3)
+    }
+
+    @ViewBuilder var menuItems: some View {
+        Button { openURL(watch.url) } label: { Label("Open in GitHub", systemImage: "safari") }
+        if rollup { Button { dismiss(); model.open(watch.runId) } label: { Label("Open Session", systemImage: "bubble.left.and.text.bubble.right") } }
+        Divider()
+        Button { copyToPasteboard(watch.url) } label: { Label("Copy Link", systemImage: "link") }
     }
 
     var stuckActions: some View {
