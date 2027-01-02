@@ -42,21 +42,24 @@ const pr = { url: URL_, number: 7, head: "abc", checks: "FAILURE" };
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 test("every failed check a job with no steps: re-run those jobs; a real failure among them: nothing", async () => {
-  set({ checks: [{ name: "app", bucket: "cancel", link: link(1) }, { name: "test", bucket: "pass", link: link(2) }], jobs: { 1: { name: "app", steps: [] } } });
+  set({ checks: [{ name: "app", bucket: "cancel", link: link(1) }, { name: "test", bucket: "pass", link: link(2) }], jobs: { 1: { name: "app", steps: [], conclusion: "cancelled" } } });
   const r = await rerun.retry(pr, undefined, {}, 1000);
   assert.deepEqual([r.n, r.at, r.jobs.map((j) => [j.repo, j.job, j.name])], [1, 1000, [["acme/web", "1", "app"]]]);
   assert.deepEqual(reruns(), ["repos/acme/web/actions/jobs/1/rerun"]);
 
   fs.rmSync(LOG);
-  set({ checks: [{ name: "app", bucket: "cancel", link: link(1) }, { name: "lint", bucket: "fail", link: link(3) }], jobs: { 1: { steps: [] }, 3: { steps: [{ name: "Set up job" }] } } });
+  set({ checks: [{ name: "app", bucket: "cancel", link: link(1) }, { name: "lint", bucket: "fail", link: link(3) }], jobs: { 1: { steps: [], conclusion: "cancelled" }, 3: { steps: [{ name: "Set up job" }], conclusion: "failure" } } });
   assert.equal(await rerun.retry(pr, undefined, {}, 1000), null, "a job that ran a step failed for real");
   set({ checks: [{ name: "vercel", bucket: "fail", link: "https://vercel.com/acme/web/abc" }], jobs: {} });
   assert.equal(await rerun.retry(pr, undefined, {}, 1000), null, "not an Actions job");
+  // Refused at once with no step (an environment's protection rules): a re-run is refused the same way.
+  set({ checks: [{ name: "test-pr / Visual diff", bucket: "fail", link: link(4) }], jobs: { 4: { steps: [], conclusion: "failure" } } });
+  assert.equal(await rerun.retry(pr, undefined, {}, 1000), null, "a job that failed without a step was refused, not starved");
   assert.deepEqual(reruns(), [], "nothing re-run");
 });
 
 test("at most twice per head; a re-run starting, or nothing failed now, is pending; another head starts over", async () => {
-  set({ checks: [{ name: "app", bucket: "cancel", link: link(1) }], jobs: { 1: { steps: [] } } });
+  set({ checks: [{ name: "app", bucket: "cancel", link: link(1) }], jobs: { 1: { steps: [], conclusion: "cancelled" } } });
   const t = 10 * 60_000;
   assert.deepEqual(await rerun.retry(pr, { reran: { head: "abc", n: 1, at: t - 60_000 } }, {}, t), { pending: true }, "within its first minutes");
   assert.equal((await rerun.retry(pr, { reran: { head: "abc", n: 1, at: 0 } }, {}, t)).n, 2);

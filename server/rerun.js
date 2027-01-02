@@ -5,8 +5,10 @@
  * which the worker would otherwise be woken to debug. When every failed
  * check of the PR is such a job, Bridge re-runs those jobs instead (at most
  * twice per head commit) and wakes nobody; the re-run's own result wakes the
- * worker as usual. A failed check with any step, or one that isn't an
- * Actions job, is a real failure: nothing is re-run.
+ * worker as usual. A failed check with any step, one that failed rather than
+ * being cancelled (GitHub refused it at once: an environment's protection
+ * rules, a runner label it can't serve, which a re-run meets again), or one
+ * that isn't an Actions job, is a real failure: nothing is re-run.
  */
 
 const { execFile } = require("child_process");
@@ -33,7 +35,7 @@ async function starved(url, extra = {}) {
     const m = JOB.exec(String(c.link || ""));
     if (!m) return null;
     const job = JSON.parse(await gh(["api", `repos/${m[1]}/actions/jobs/${m[2]}`], extra));
-    if ((job.steps || []).length) return null;
+    if ((job.steps || []).length || job.conclusion !== "cancelled") return null;
     out.push({ repo: m[1], job: m[2], name: c.name || job.name || "" });
   }
   return out;
