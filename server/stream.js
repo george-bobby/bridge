@@ -1111,12 +1111,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     }
     // The agent changed its own mode mid-turn (Cursor's switchMode, Devin's current_mode_update).
     if (ev.type === "system" && ev.subtype === "mode_changed") {
-      const agent = (owner && owner.agent) || "claude";
-      const chat = (owner && owner.permissionMode) || "";
-      const name = (id) => ({ agent: "Agent", debug: "Debug" })[id] || modes.nameOf(agent, id);
-      const unplanned = ev.from === "plan" && chat === "plan";
-      const text = `${agents.AGENTS[agent].label} switched itself from ${name(ev.from)} to ${name(ev.to)}${unplanned ? " without an approved plan" : ""}; its next turn starts in ${modes.nameOf(agent, chat)} again`;
-      addStep({ kind: "mode", text, ...(unplanned ? { warn: true } : {}) });
+      addStep(modeStep((owner && owner.agent) || "claude", (owner && owner.permissionMode) || "", ev));
       return;
     }
     if (ev.type === "system" && ev.subtype === "background_tasks_changed") {
@@ -1570,4 +1565,12 @@ function describeTool(block) {
   }
 }
 
-module.exports = { wire, writeLine, addLiveStep, flushLive, flushWait };
+/** The step for an agent changing its own mode mid-turn: a warning when it leaves Plan, as an approved plan's exit is never reported. */
+function modeStep(agent, chat, ev) {
+  const name = (id) => ({ agent: "Agent", debug: "Debug" })[id] || modes.nameOf(agent, id);
+  const unplanned = ev.from === "plan";
+  const text = `${agents.AGENTS[agent].label} switched itself from ${name(ev.from)} to ${name(ev.to)}${unplanned ? " without an approved plan" : ""}; its next turn starts in ${modes.nameOf(agent, chat)} again`;
+  return { kind: "mode", text, ...(unplanned ? { warn: true } : {}) };
+}
+
+module.exports = { wire, writeLine, addLiveStep, flushLive, flushWait, modeStep };

@@ -49,6 +49,13 @@ test("a chat's mode is its agent's own: the one it named, else Settings' default
   assert.equal(store.jobOpts(config, run({ agent: "devin", permissionMode: "plan" })).permissionMode, "plan");
 });
 
+test("an approved plan builds in your default for the agent; on a Plan default, the narrowest mode that can still edit", () => {
+  const plan = { followup: { modes: { claude: "plan", codex: "plan", cursor: "plan", devin: "plan" } } };
+  const built = (agent, config) => session.workingMode("r3", "default", agent, config);
+  assert.deepEqual(["claude", "codex", "cursor", "devin"].map((a) => built(a, plan)), ["manual", "read-only", "allowlist", "accept-edits"], "Cursor's and Devin's Ask can't edit");
+  assert.equal(built("cursor", { followup: { modes: { cursor: "auto-review" } } }), "auto-review");
+});
+
 test("Settings keeps a default per agent, only that agent's own ids", () => {
   store.writeConfig({ followup: { modes: { cursor: "auto-review", codex: "bypassPermissions", nobody: "plan" } } });
   assert.deepEqual(store.readConfig().followup.modes, { cursor: "auto-review" });

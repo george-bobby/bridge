@@ -212,9 +212,9 @@ extension View {
         focusable()
             .focusEffectDisabled()
             .focused(focused)
-            .onKeyPress(.upArrow) { hi.v = (hi.v + count - 1) % count; return .handled }
-            .onKeyPress(.downArrow) { hi.v = (hi.v + 1) % count; return .handled }
-            .onKeyPress(.return) { pick(hi.v); return .handled }
+            .onKeyPress(.upArrow) { if count > 0 { hi.v = (hi.v + count - 1) % count }; return .handled }
+            .onKeyPress(.downArrow) { if count > 0 { hi.v = (hi.v + 1) % count }; return .handled }
+            .onKeyPress(.return) { if hi.v < count { pick(hi.v) }; return .handled }
             .onKeyPress(.escape) { close(); return .handled }
             .onAppear { hi.v = start; DispatchQueue.main.async { focused.wrappedValue = true } }
     }

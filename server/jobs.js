@@ -109,8 +109,8 @@ function launch(run, { prompt: text, kind, config, label, sender, by = "" }) {
     adaptiveChoice = null;
     opts = { ...opts, agent: moved.agent, agentModel: "", ...(moved.agent === "claude" ? { model: store.jobOpts(config, null).model } : {}) };
   } else if (moved) opts = store.jobOpts(config, run);
-  // An adaptive pick or failover may have changed the agent: its own mode on the same rung.
-  opts = { ...opts, permissionMode: modes.native(opts.agent || "claude", opts.permissionMode) };
+  // An adaptive pick or failover may have changed the agent: its own mode on the chat's rung, else your default for it.
+  opts = { ...opts, permissionMode: (run.opts || {}).permissionMode ? modes.native(opts.agent || "claude", opts.permissionMode) : store.defaultMode(config, opts.agent || "claude") };
   const turnPrompt = kind === "followup" ? lead(ask, modeLine(run, opts)) : ask;
   const workdir = resolveWorkdir(run);
   const model = opts.model || "opus";
@@ -361,9 +361,17 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
   } catch {}
   // Codex takes the guard and a role's MCP pick per process; Cursor and Devin read the guard from their files (home.js guardHooks), Cursor headless loads every MCP server it's given, and Devin's ACP only adds.
   const mcpOff = agent === "codex" ? codexMcpOff(mcpPolicy(role, config, projectOf(run)), workdir) : [];
-  if (agent === "cursor" && sessionId) require("./history").cursorMode(sessionId, opts.permissionMode);
+  // Cursor resumes in the chat's stored mode: one Bridge can't narrow there doesn't run (--force covers Run Everything).
+  let refused = "";
+  if (agent === "cursor" && sessionId) {
+    try {
+      require("./history").cursorMode(sessionId, opts.permissionMode);
+    } catch (e) {
+      if (opts.permissionMode !== "run-everything") refused = `Bridge couldn't set this Cursor chat's stored mode to ${modes.nameOf("cursor", opts.permissionMode)}, so the turn didn't start: ${e.message}`;
+    }
+  }
   const turn = { workdir, sessionId, permissionMode: opts.permissionMode, model: tuned.model, effort: agent === "codex" ? tuned.effort : "", tier: tuned.tier, window: agent === "codex" ? tuned.window : 0, memoryDir, taskDir: dir, compact: kind === "compact", guard: agent === "codex" ? guardCommand("codex") : "", mcpOff, fork: fork && kind !== "compact" ? { from: fork.from, at: fork.at } : null };
-  const cmd = agents.command(agent, turn);
+  const cmd = refused ? { bin: process.execPath, args: ["-e", "process.stderr.write(process.argv[1]); process.exitCode = 1", refused], env: {} } : agents.command(agent, turn);
   const child = spawn(cmd.bin, cmd.args, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: { ...sessionEnv(run, role, workdir), ...cmd.env } });
 
   // The translated stream wire() reads, and a `close` that waits for it: the

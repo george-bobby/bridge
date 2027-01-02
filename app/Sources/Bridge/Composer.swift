@@ -541,7 +541,9 @@ struct ComposePage: View {
         busy.v = true
         let isClaude = agent.v == "claude"
         var opts: [String: Any] = ["window": window.v]
-        if !mode.v.isEmpty { opts["permissionMode"] = mode.v }
+        // Plan shown as the default is sent too: relay replaces only an unpicked mode, and Plan must still plan.
+        let shown = mode.v.isEmpty ? model.defaultAccess(AgentKind.of(agent.v)).id : mode.v
+        if !mode.v.isEmpty || shown == "plan" { opts["permissionMode"] = shown }
         if adaptiveMode.v.isEmpty || agentPicked.v {
             opts.merge(["agent": agent.v, "fast": fast.v]) { $1 }
             if effortPicked.v { opts["effort"] = effort.v }

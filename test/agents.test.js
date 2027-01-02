@@ -809,3 +809,23 @@ test("a role's MCP pick reaches Codex: each server Codex's files name and the pi
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("an agent changing its own mode mid-turn is a step, a warning whenever it leaves Plan: Devin's mode updates, Cursor's switchMode", () => {
+  const { modeStep } = require("../server/stream");
+  const d = devin({ permissionMode: "smart" });
+  d.ad.prompt("Tidy the exporter.");
+  d.reply({ protocolVersion: 1 });
+  d.reply({ sessionId: "s1", modes: modes("smart"), configOptions: [] });
+  const moved = (id) => d.feed(d.update({ sessionUpdate: "current_mode_update", currentModeId: id })).filter((e) => e.subtype === "mode_changed").map((e) => [e.from, e.to]);
+  assert.deepEqual(moved("smart"), [], "the mode Bridge set says nothing");
+  assert.deepEqual(moved("plan"), [["smart", "plan"]]);
+  assert.deepEqual(moved("bypass"), [["plan", "bypass"]]);
+  assert.deepEqual(modeStep("devin", "smart", { from: "smart", to: "plan" }), { kind: "mode", text: "Devin switched itself from Smart to Plan; its next turn starts in Smart again" });
+  assert.deepEqual(modeStep("devin", "smart", { from: "plan", to: "bypass" }), { kind: "mode", text: "Devin switched itself from Plan to Bypass Permissions without an approved plan; its next turn starts in Smart again", warn: true }, "a turn that didn't start in Plan warns too");
+
+  const c = agents.adapter("cursor");
+  const evs = c.line(JSON.stringify({ type: "tool_call", subtype: "completed", call_id: "sm1", tool_call: { switchModeToolCall: { args: { targetModeId: "agent" }, result: { success: { fromModeId: "plan", toModeId: "agent" } } } } }));
+  const ev = evs.find((e) => e.subtype === "mode_changed");
+  assert.deepEqual([ev.from, ev.to], ["plan", "agent"]);
+  assert.equal(modeStep("cursor", "plan", ev).text, "Cursor switched itself from Plan to Agent without an approved plan; its next turn starts in Plan again");
+});

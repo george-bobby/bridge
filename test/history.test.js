@@ -105,6 +105,11 @@ test("a resumed Cursor chat's stored mode is set to the chat's: Run Everything d
   assert.strictEqual(meta()[0], "search", "Cursor stores Ask as search");
   history.cursorMode(id, "auto-review");
   assert.deepStrictEqual(meta().slice(0, 3), ["default", "allowlist", false], "--auto-review raises it where the classifier is on");
+  const conn = new DatabaseSync(db);
+  conn.prepare("update meta set value = 'not json' where key = '0'").run();
+  conn.close();
+  assert.throws(() => history.cursorMode(id, "allowlist"), "a row it can't read isn't taken as already set");
+  assert.strictEqual(history.cursorMode("no-such-chat", "allowlist"), false, "no chat, nothing to set");
 });
 
 test("a chat Bridge already has is marked with its run", () => {

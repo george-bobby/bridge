@@ -52,17 +52,20 @@ const covered = (runId, projectId) => !!store.safeId(runId) && relay.covers(task
  * The mode a chat builds in once a plan is approved, and a new worker starts
  * in: its agent's working mode where relay covers it (relay.working: Claude's
  * accept-edits, the others' full access), else your default for that agent
- * (its reads rung when that is plan).
+ * (when that is plan, its reads rung, or its edits one where that can't edit:
+ * Cursor's and Devin's Ask).
  */
 function workingMode(runId, projectId, agent = "claude", config = store.readConfig()) {
   if (covered(runId, projectId)) return relay.working(agent);
   const mode = store.defaultMode(config, agent);
-  return mode === "plan" ? modes.native(agent, "reads") : mode;
+  if (mode !== "plan") return mode;
+  const reads = modes.native(agent, "reads");
+  return reads === "ask" ? modes.native(agent, "edits") : reads;
 }
 
 /**
  * A new worker's mode from its options: the one they ask for, unless that is
- * only your default (the app's New task page always sends it), which relay
+ * only your default (or none: the app's New task page sends only one you picked, or Plan), which relay
  * replaces with its agent's working mode. Plan is always kept: relay approves
  * the plan.
  */

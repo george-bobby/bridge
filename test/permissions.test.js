@@ -453,6 +453,18 @@ test("a Cursor chat moved off Run Everything stops running everything: its store
   const last = argvOf(t.taskId).pop();
   assert.ok(last.includes("--resume") && !last.includes("--force"), "no --force");
   assert.deepEqual(store(), { agentId: "x", name: "New Agent", mode: "default", approvalMode: "allowlist", isRunEverything: false }, "the chat's own flag is off too");
+  // A row Bridge can't set: the turn fails unstarted rather than run on what the row says.
+  const file = path.join(HISTORY, ".cursor", "chats", "0123456789abcdef0123456789abcdef", `cu-${stubLines(t.taskId).find((l) => l.argv).pid}`, "store.db");
+  const db = new DatabaseSync(file);
+  db.prepare("update meta set value = 'not json' where key = '0'").run();
+  db.close();
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "And again." })).ok, true);
+  const failed = await waitFor(async () => {
+    const r = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "assistant").pop();
+    return r && r.state === "error" && r;
+  }, 10000, "the refused turn");
+  assert.match(JSON.stringify(failed), /Bridge couldn't set this Cursor chat's stored mode to Agent \(allowlist\), so the turn didn't start/);
+  assert.equal(argvOf(t.taskId).length, 2, "Cursor never ran");
 });
 
 test("a Cursor turn that ends on its plan waits on it in any mode, Bypass too; one that builds after it doesn't; relay approves it, tagged, and the next turn builds", async (t0) => {

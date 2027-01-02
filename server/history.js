@@ -557,7 +557,8 @@ function cursorMeta(db) {
  * (jobs.launchAgent) the row is set to the chat's mode (server/modes.js):
  * Auto-review as Allowlist, which `--auto-review` then raises only where the
  * classifier is available (else Cursor falls back to Allowlist). True when
- * it changed.
+ * it changed, false when it matched or there's no row to set; a row it can't
+ * read or write throws.
  */
 function cursorMode(id, mode) {
   const m = sqliteModule();
@@ -577,8 +578,6 @@ function cursorMode(id, mode) {
     const text = JSON.stringify({ ...meta, ...want });
     conn.prepare("update meta set value = ? where key = '0'").run(hex ? Buffer.from(text).toString("hex") : text);
     return true;
-  } catch {
-    return false;
   } finally {
     try {
       if (conn) conn.close();
