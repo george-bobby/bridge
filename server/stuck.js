@@ -8,10 +8,11 @@
  *           the longest tool call 45 min (a test run or CI wait ends sooner).
  *           Cursor's `await` on a background command says how long it
  *           blocks (`blockUntilMs`): 20 min past that
- *   long    3 h of the turn's own time: a call waiting on purpose (a wait
- *           command, Cursor's `await`) or whose processes are at work (a
- *           build, a test run) isn't counted, `quiet` and `hung` judge those.
- *           Healthy turns that wait on long gates run 4 to 8 h
+ *   long    3 h of the turn's own time: a call whose processes are at work
+ *           (a build, a test run) or Cursor's `await` on a background command
+ *           it started isn't counted, `quiet` and `hung` judge those; healthy
+ *           Cursor turns on long local gates run 4 to 8 h. Polling (a `sleep`
+ *           or a watch on CI) counts: the PR watch wakes a turn that ends
  *   hung    a tool call open whose own processes (the ones it started,
  *           server/load.js `tool`) have used no CPU for 15 min: a test run
  *           or a push that deadlocked. A wait (`sleep`, a `--watch`, `tail
@@ -69,10 +70,13 @@ function input(last) {
   return { command: String(last.raw || "").replace(/\\[nt]/g, " ") };
 }
 
-/** The open call waits on purpose: a wait command anywhere in it, or Cursor's `await` on a background command. */
+/** Cursor's wait on a background command the turn started. */
+const awaits = (t) => !!t.calls && !!t.last && t.last.name === "await";
+
+/** The open call waits on purpose: a wait command anywhere in it, or Cursor's `await`. */
 function waiting(t) {
   if (!t.calls || !t.last) return false;
-  if (t.last.name === "await") return true;
+  if (awaits(t)) return true;
   const c = input(t.last).command;
   return WAITS.test(`${Array.isArray(c) ? c.join(" ") : String(c || "")} ${t.last.detail || ""}`);
 }
@@ -80,7 +84,7 @@ function waiting(t) {
 /** How long the turn may go without an event. */
 function quietFor(t) {
   if (!t.calls) return QUIET;
-  const block = t.last && t.last.name === "await" ? Number(input(t.last).blockUntilMs) || 0 : 0;
+  const block = awaits(t) ? Number(input(t.last).blockUntilMs) || 0 : 0;
   return Math.max(QUIET_TOOL, block + QUIET);
 }
 
@@ -121,7 +125,7 @@ function step(turns, now = Date.now(), witness = () => 0) {
       w.quiet = Math.max(0, Math.min(dt, now - t.lastEventAt));
     } else if (!busy) w.quiet += dt;
     idleness(w, t, busy, dt, now);
-    if (!busy && !waiting(t) && !w.working) w.turn += dt;
+    if (!busy && !awaits(t) && !w.working) w.turn += dt;
     w.tool = t.tool;
     w.last = t.last;
     w.calls = t.calls;
@@ -157,15 +161,15 @@ const FRESH = 2 * Math.max(TICK, 1000) + 1000;
  * How long the open call's own processes have used no CPU (`w.idle`):
  * `t.toolCpu` is the latest look's { at, procs, cpu (s), pids }. Starts over
  * when the call changes, a process comes or goes, or they used half a second.
- * `w.working`: since the look before, in the same call, a process came or went
- * or they used half a second.
+ * `w.working`: since the look before, in the same call, they used half a
+ * second (a poll loop's short-lived processes are gone before a look sums them).
  */
 function idleness(w, t, busy, dt, now) {
   const c = t.toolCpu;
   if (busy || !t.calls || !c || now - c.at > FRESH) w.working = false;
   else if (c.at !== w.lookAt) {
-    w.working = w.lookTool === t.toolAt && (c.procs !== w.lookProcs || c.cpu - w.lookCpu >= 0.5);
-    Object.assign(w, { lookAt: c.at, lookTool: t.toolAt, lookProcs: c.procs, lookCpu: c.cpu });
+    w.working = w.lookTool === t.toolAt && c.cpu - w.lookCpu >= 0.5;
+    Object.assign(w, { lookAt: c.at, lookTool: t.toolAt, lookCpu: c.cpu });
   }
   if (busy || !t.calls || !c || waiting(t) || t.toolAt !== w.toolAt || c.procs !== w.procs || c.cpu - w.cpu >= 0.5 || c.cpu < w.cpu) {
     w.idle = 0;

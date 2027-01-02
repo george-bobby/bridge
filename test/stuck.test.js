@@ -175,7 +175,7 @@ test("a wait past a step's 200-character detail is still a wait; Cursor's await 
   assert.equal(shown("await").kind, "quiet");
 });
 
-test("long: only the turn's own time counts, not a call waiting on purpose or at work; a turn spinning still is", () => {
+test("long: only the turn's own time counts, not a call at work or Cursor's await on its background command; polling still does", () => {
   fresh();
   const t0 = clock;
   let used = 0;
@@ -193,6 +193,12 @@ test("long: only the turn's own time counts, not a call waiting on purpose or at
   assert.deepEqual(run(4 * 60 * MIN + 155 * MIN, awaits), []);
   assert.deepEqual(run(2 * MIN, awaits), ["awaits"]);
   assert.equal(shown("awaits").kind, "long");
+  // Polling CI in a loop of waits: its own time, long at 3 h as before.
+  fresh();
+  const t2 = clock;
+  const poll = (now) => turn({ runId: "polls", lastEventAt: now, calls: 1, toolAt: t2, last: { name: "Bash", detail: "sleep 590; gh pr checks 1" }, toolCpu: { at: now, procs: 1 + (Math.floor((now - t2) / MIN) % 2), cpu: 0.1, pids: [] } });
+  assert.deepEqual(run(179 * MIN, poll), []);
+  assert.deepEqual(run(MIN, poll), ["polls"]);
 });
 
 /* ---------------------------------------------------- against a server */
