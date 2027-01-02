@@ -1046,6 +1046,7 @@ async function checkPrs() {
         (runs[m.id] = runs[m.id] || []).push({ url, number: pr.number, title: pr.title || "", checks: pr.checks || "", counts: pr.checkCounts || {}, review: pr.lastReview || null, decision: pr.review || "", auto });
         const r = wake.look(pr, prior[norm(url)]);
         if (r.news.some((n) => n.startsWith("checks failed"))) await rerunStarved(m, pr, prior[norm(url)], r);
+        if (r.news.some((n) => n.startsWith("checks failed"))) await notRequired(m, pr, prior[norm(url)], r);
         seen[norm(url)] = r.seen;
         if (r.news.length) (merges && r.news.every((n) => n.startsWith("checks passed")) ? green : woke).push({ pr, news: r.news });
       }
@@ -1091,6 +1092,21 @@ async function rerunStarved(m, pr, was, r) {
   r.seen.reran = { head: pr.head, n: re.n, at: re.at };
   const names = [...new Set(re.jobs.map((j) => j.name))].join(", ");
   tasks.appendEvent({ taskId: m.id, name: "pr-rerun", text: `PR #${pr.number}: ${names} never got a runner; Bridge re-ran ${re.jobs.length === 1 ? "it" : "them"} (${re.n} of ${rerun.MAX} for this commit)` });
+}
+
+/**
+ * A PR whose failed checks are none of them required (branch protection's):
+ * nothing its worker can fix, so no "checks failed" for it. The wake waits
+ * on the required ones instead, what was seen of its checks kept meanwhile so
+ * the next look asks again: passed once they all pass, failed if one fails.
+ */
+async function notRequired(m, pr, was, r) {
+  const as = await accounts.ghEnv((projects.get(projectOf(m.id)) || {}).github).catch(() => ({}));
+  const req = await rerun.required(pr.url, as);
+  if (!req || req.fail) return;
+  r.news = r.news.filter((n) => !n.startsWith("checks failed"));
+  if (req.pending) r.seen.final = (was && was.final) || "";
+  else if (!pr.draft) r.news.unshift(`checks passed (${req.pass} required; ${(pr.checkCounts || {}).fail || "some"} not required failed)`);
 }
 
 /**

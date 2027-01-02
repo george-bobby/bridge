@@ -13,7 +13,8 @@
  *            they never wake it (no loop)
  *
  * Failed checks that are all CI jobs no runner picked up are re-run instead
- * (server/rerun.js), and the re-run's result wakes it.
+ * (server/rerun.js), and the re-run's result wakes it. Failed checks none
+ * of which is required wait on the required ones (harness.notRequired).
  *
  * Pending never wakes. The first look at a PR only records it, so a restart
  * or a newly linked PR wakes nothing that happened before Bridge watched.

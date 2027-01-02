@@ -185,7 +185,7 @@ test("a worker whose project merges is woken once when a PR's checks finish and 
   assert.deepEqual(await watched(), [], "nor a watch shown");
 });
 
-test("relay on: the worker hears the orchestrator merges, green checks on its ready report go to the orchestrator, red ones wake it without a merge", async (t0) => {
+test("relay on: the worker hears the orchestrator merges, green checks on its ready report go to the orchestrator, red ones wake it without a merge, and a failing check no rule requires waits on the required ones", async (t0) => {
   const project = await relay(true);
   await api("POST", `/api/projects/${project.id}`, { auto: { merge: true } });
   t0.after(async () => {
@@ -226,6 +226,28 @@ test("relay on: the worker hears the orchestrator merges, green checks on its re
   assert.match((await wakes())[0].text, /^\[harness\] PR #3: checks failed \(1 of 3\)\. Carry on toward your definition of done in this turn \(fix, answer, the next step you named\)/);
   await waitFor(idle(t.taskId), 15000, "its turn");
   assert.equal((await told()).length, 1);
+
+  // Only a check branch protection doesn't require failing: no wake; once the required ones pass, they're the news.
+  const visual = { name: "test-pr / Visual diff", bucket: "fail" };
+  state({ head: "r3", checks: "FAILURE", counts: { pass: 1, fail: 1, pending: 1 }, required: [{ name: "lint", bucket: "pass" }, { name: "test", bucket: "pending" }], optional: [visual] });
+  await refresh();
+  for (let i = 0; i < 3; i++) {
+    await refresh();
+    await ticks(3);
+  }
+  assert.equal((await wakes()).length, 1, "nothing for the worker to fix");
+  assert.equal((await told()).length, 1, "nor passed yet");
+  state({ head: "r3", checks: "FAILURE", counts: { pass: 2, fail: 1 }, required: [{ name: "lint", bucket: "pass" }, { name: "test", bucket: "pass" }], optional: [visual] });
+  await refresh();
+  await waitFor(async () => (await told()).length === 2, 10000, "the orchestrator told");
+  assert.match((await told())[1].text, /\nPR #3: checks passed \(2 required; 1 not required failed\), and its report is ready/);
+  assert.equal((await wakes()).length, 1);
+  // A required one failing is the worker's again.
+  state({ head: "r4", checks: "FAILURE", counts: { pass: 1, fail: 2 }, required: [{ name: "lint", bucket: "pass" }, { name: "test", bucket: "fail" }], optional: [visual] });
+  await refresh();
+  await waitFor(async () => (await wakes()).length === 2, 10000, "the required check's wake");
+  assert.match((await wakes())[1].text, /^\[harness\] PR #3: checks failed \(2 of 3\)\./);
+  await waitFor(idle(t.taskId), 15000, "its turn");
 });
 
 test("a project's agents: new workers start on the workers' pick, its orchestrator on its own, and its composer sets that one", async () => {

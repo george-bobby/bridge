@@ -90,7 +90,8 @@ Bridge watches for what slows workers down besides thinking, and fixes what is s
 - **A worker waits in `sleep`**: Bridge tells it once per turn to end the turn instead, since each wake re-reads its whole context. A worker Bridge wakes on its PRs is told its next turn starts when checks finish (a draft's only when they fail) or a review lands.
 - **Processes left behind**: a process a turn started that keeps running after the turn ended, isn't listening on a port and no running session owns is stopped a minute later, and Activity says which. A dev server a worker left running stays up.
 - **Tool setup keeps failing**: when the same setup error (a missing command, a pnpm or corepack failure, a missing Python module, Xcode's tools) hits two chats in a project within three days, Bridge tells the orchestrator once, or adds a to-do for you without relay.
-- **CI never got a runner**: when every failed check on a worker's PR is a GitHub Actions job that never ran a step, Bridge re-runs those jobs (twice per commit at most) instead of waking the worker for a failure it can't fix.
+- **CI never got a runner**: when every failed check on a worker's PR is a GitHub Actions job GitHub cancelled before it ran a step, Bridge re-runs those jobs (twice per commit at most) instead of waking the worker for a failure it can't fix. A job refused at once (an environment's protection rules) isn't re-run: it would be refused again.
+- **A check that isn't required keeps failing**: when only checks the repo's branch protection doesn't require fail, Bridge doesn't wake the worker for them. It waits for the required checks and wakes it as passed once they all pass, or as failed if one of them fails.
 
 A server restart that cuts a turn off resumes it (see A worker stopped above), and the processes that turn left behind are cleaned up after the restart.
 
