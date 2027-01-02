@@ -761,7 +761,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     owner.calls = new Set();
     owner.lastTool = () => {
       const steps = (live && live.steps) || [];
-      for (let i = steps.length - 1; i >= 0; i--) if (steps[i].kind === "tool") return { name: steps[i].name, detail: steps[i].detail || "" };
+      for (let i = steps.length - 1; i >= 0; i--) if (steps[i].kind === "tool") return { name: steps[i].name, detail: steps[i].detail || "", raw: steps[i].raw || "" };
       return null;
     };
   }

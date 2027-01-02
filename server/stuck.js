@@ -5,12 +5,18 @@
  *   quiet   no event from its agent for 20 min with no tool call open, or
  *           60 min with one open: in two months of turns the longest silence
  *           between a tool's result and the model's next word was 7 min, and
- *           the longest tool call 45 min (a test run or CI wait ends sooner)
- *   long    the turn has run 3 h (the longest healthy one ran 2.7 h)
+ *           the longest tool call 45 min (a test run or CI wait ends sooner).
+ *           Cursor's `await` on a background command says how long it
+ *           blocks (`blockUntilMs`): 20 min past that
+ *   long    3 h of the turn's own time: a call waiting on purpose (a wait
+ *           command, Cursor's `await`) or whose processes are at work (a
+ *           build, a test run) isn't counted, `quiet` and `hung` judge those.
+ *           Healthy turns that wait on long gates run 4 to 8 h
  *   hung    a tool call open whose own processes (the ones it started,
  *           server/load.js `tool`) have used no CPU for 15 min: a test run
  *           or a push that deadlocked. A wait (`sleep`, a `--watch`, `tail
- *           -f`) is left to `quiet`, and so is a call with no process
+ *           -f`, anywhere in the command) is left to `quiet`, and so is a
+ *           call with no process
  *
  * Only time awake counts: each tick adds at most two ticks, so a Mac that
  * slept overnight wakes up to no stuck turns, and a hung call's quiet adds
@@ -54,11 +60,35 @@ function span(ms) {
 }
 const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
 
+/** The open call's input, from its `raw` JSON (a step's detail stops at 200 characters); cut short, the raw text as its command. */
+function input(last) {
+  try {
+    const x = JSON.parse(last.raw);
+    if (x && typeof x === "object") return x;
+  } catch {}
+  return { command: String(last.raw || "").replace(/\\[nt]/g, " ") };
+}
+
+/** The open call waits on purpose: a wait command anywhere in it, or Cursor's `await` on a background command. */
+function waiting(t) {
+  if (!t.calls || !t.last) return false;
+  if (t.last.name === "await") return true;
+  const c = input(t.last).command;
+  return WAITS.test(`${Array.isArray(c) ? c.join(" ") : String(c || "")} ${t.last.detail || ""}`);
+}
+
+/** How long the turn may go without an event. */
+function quietFor(t) {
+  if (!t.calls) return QUIET;
+  const block = t.last && t.last.name === "await" ? Number(input(t.last).blockUntilMs) || 0 : 0;
+  return Math.max(QUIET_TOOL, block + QUIET);
+}
+
 /** Why a turn is stuck, or null. */
 function judge(t, w) {
   if (t.awaiting || t.idle || t.stopping) return null;
   if (t.calls && w.idle >= HUNG) return { kind: "hung", ms: w.idle };
-  if (w.quiet >= (t.calls ? QUIET_TOOL : QUIET)) return { kind: "quiet", ms: w.quiet };
+  if (w.quiet >= quietFor(t)) return { kind: "quiet", ms: w.quiet };
   if (w.turn >= LONG) return { kind: "long", ms: w.turn };
   return null;
 }
@@ -90,8 +120,8 @@ function step(turns, now = Date.now(), witness = () => 0) {
       w.event = t.lastEventAt;
       w.quiet = Math.max(0, Math.min(dt, now - t.lastEventAt));
     } else if (!busy) w.quiet += dt;
-    if (!busy) w.turn += dt;
     idleness(w, t, busy, dt, now);
+    if (!busy && !waiting(t) && !w.working) w.turn += dt;
     w.tool = t.tool;
     w.last = t.last;
     w.calls = t.calls;
@@ -127,11 +157,17 @@ const FRESH = 2 * Math.max(TICK, 1000) + 1000;
  * How long the open call's own processes have used no CPU (`w.idle`):
  * `t.toolCpu` is the latest look's { at, procs, cpu (s), pids }. Starts over
  * when the call changes, a process comes or goes, or they used half a second.
+ * `w.working`: since the look before, in the same call, a process came or went
+ * or they used half a second.
  */
 function idleness(w, t, busy, dt, now) {
   const c = t.toolCpu;
-  const waits = !!t.last && WAITS.test(String(t.last.detail || ""));
-  if (busy || !t.calls || !c || waits || t.toolAt !== w.toolAt || c.procs !== w.procs || c.cpu - w.cpu >= 0.5 || c.cpu < w.cpu) {
+  if (busy || !t.calls || !c || now - c.at > FRESH) w.working = false;
+  else if (c.at !== w.lookAt) {
+    w.working = w.lookTool === t.toolAt && (c.procs !== w.lookProcs || c.cpu - w.lookCpu >= 0.5);
+    Object.assign(w, { lookAt: c.at, lookTool: t.toolAt, lookProcs: c.procs, lookCpu: c.cpu });
+  }
+  if (busy || !t.calls || !c || waiting(t) || t.toolAt !== w.toolAt || c.procs !== w.procs || c.cpu - w.cpu >= 0.5 || c.cpu < w.cpu) {
     w.idle = 0;
     w.toolAt = t.toolAt;
     w.procs = c ? c.procs : 0;
