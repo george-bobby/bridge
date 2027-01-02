@@ -62,7 +62,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .sources: return "feeds sources integrations connections github linear slack vercel incident.io granola datadog modal aws keys sidebar"
         case .connect: return "remote mobile phone connect paseo pair qr browser inbox wifi"
         case .shortcuts: return "keyboard shortcuts keys hotkeys"
-        case .health: return "health errors error log crashes crash reports diagnostics failures failed turns stuck usage limits retries failovers"
+        case .health: return "health load slow cpu memory swap pressure processes strained pause leftovers errors error log crashes crash reports diagnostics failures failed turns stuck usage limits retries failovers"
         case .docs: return "user guide help"
         case .changelog: return "changelog release notes what changed pull requests merged version history"
         }

@@ -160,6 +160,8 @@ function jobOpts(config, run, { fresh = false } = {}) {
  * failover       chats other than orchestrators move to another agent when theirs
  *                runs out of usage (server/failover.js; a project can say otherwise)
  * failoverOrder  the agents a chat fails over to, in order (every agent once)
+ * strainHold     while the Mac is strained by workers, their orchestrator's,
+ *                relay's and the harness's new turns wait (server/jobs.js `strainWaits`)
  */
 const DEFAULT_HARNESS = {
   autoArchiveDays: 1, autoArchiveCleanup: false, policy: {},
@@ -168,6 +170,7 @@ const DEFAULT_HARNESS = {
   artifactTeam: "", agentUpdates: true,
   suggest: true, paseoEnabled: true,
   failover: false, failoverOrder: ["claude", "cursor", "codex", "devin"],
+  strainHold: true,
 };
 const MCP_ROLES = ["orchestrator", "worker"];
 
@@ -212,6 +215,8 @@ function sanitizeHarness(patch, base) {
   // Settings › Agents › Fail over when usage runs out, and the order it tries.
   if (patch.failover != null) out.failover = Boolean(patch.failover);
   if (Array.isArray(patch.failoverOrder)) out.failoverOrder = require("./failover").normalize(patch.failoverOrder);
+  // Settings › Health › Hold workers while the Mac is strained.
+  if (patch.strainHold != null) out.strainHold = Boolean(patch.strainHold);
   if (patch.policy && typeof patch.policy === "object") {
     for (const k of POLICY_KEYS) if (patch.policy[k] === "ask" || patch.policy[k] === "allow") out.policy[k] = patch.policy[k];
   }

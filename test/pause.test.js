@@ -54,6 +54,98 @@ test("an agent's update holds only its own new turns, and lets them go after", a
   assert.match(store.loadRun(id).messages.filter((m) => m.role === "assistant").map((m) => m.text).join("\n"), /second/);
 });
 
+const chat = (id, meta) => {
+  const run = store.blankRun(id, { text: "hi" });
+  run.opts = { workdir: WORK };
+  store.saveRun(run);
+  if (meta) require("../server/tasks").writeMeta(id, meta);
+};
+const said = (id) => store.loadRun(id).messages.filter((m) => m.role === "assistant").map((m) => m.text).join("\n");
+
+test("a paused chat's new turns wait, the orchestrator's and the harness's too, until you resume it or write to it yourself", async () => {
+  const config = store.readConfig();
+  const id = "1799000000.000400";
+  chat(id);
+  assert.equal(jobs.pauseChat(id, true), true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(tmp, "data", "paused.json"), "utf8")), [id], "kept for the next server");
+  assert.equal(jobs.startFollowup(id, "stub:say=from-orchestrator", { config, by: "orchestrator-x" }).queued, true);
+  jobs.startFollowup(id, "stub:say=a-nudge", { config, role: "harness", queue: true });
+  jobs.recheck(config);
+  assert.deepEqual([jobs.isRunning(id), jobs.pendingCount(id)], [false, 2], "the tick's recheck leaves a paused chat alone");
+  assert.deepEqual(jobs.pausedIds(), [id]);
+  jobs.pauseChat(id, false);
+  assert.equal(jobs.isRunning(id), true, "resumed, what waited goes at once");
+  await until("both ran", () => !jobs.isRunning(id) && jobs.pendingCount(id) === 0);
+  assert.match(JSON.stringify(store.loadRun(id).messages.filter((m) => m.role !== "assistant")), /from-orchestrator[\s\S]*a-nudge/, "both went, as one turn");
+
+  // Your own message to a paused chat resumes it, and starts without a queue of its own.
+  jobs.pauseChat(id, true);
+  jobs.startFollowup(id, "stub:say=still-waiting", { config, by: "orchestrator-x" });
+  jobs.startFollowup(id, "stub:say=mine", { config });
+  assert.deepEqual([jobs.chatPaused(id), jobs.isRunning(id), jobs.pendingCount(id)], [false, true, 1]);
+  await until("mine ran", () => !jobs.isRunning(id));
+  // The turn's end hands the chat to its queue (harness.onJobEnd).
+  jobs.drain(id);
+  await until("then what waited", () => !jobs.isRunning(id) && jobs.pendingCount(id) === 0 && /still-waiting/.test(said(id)));
+  assert.match(said(id), /mine[\s\S]*still-waiting/);
+});
+
+test("while workers strain the Mac, an orchestrator's worker's new turns wait; yours, a chat of your own's and an off switch don't", async () => {
+  const load = require("../server/load");
+  const { on, heavies } = load;
+  let strained = true;
+  let heavy = [{ runId: "t-heavy", cores: 6, top: "pytest ×8" }];
+  load.on = () => strained;
+  load.heavies = () => heavy;
+  try {
+    const config = store.readConfig();
+    assert.equal(config.harness.strainHold, true, "on by default");
+    const w = "t-270101-000001-strain-worker";
+    const own = "t-270101-000002-own-task";
+    chat(w, { spawnedBy: "orchestrator-x" });
+    chat(own, {});
+    // A worker's first turn and a follow-up from its orchestrator wait, and say why.
+    assert.equal(jobs.startTask(w, { config }), null);
+    assert.match(store.loadRun(w).messages.at(-1).text, /less loaded/);
+    assert.deepEqual(jobs.strainHeld(), [w]);
+    // A chat you started yourself isn't held.
+    jobs.startFollowup(own, "stub:say=own-chat", { config, by: "orchestrator-x" });
+    assert.equal(jobs.isRunning(own), true);
+    await until("own chat done", () => !jobs.isRunning(own));
+    // Only Bridge's workers being heavy holds anything: an orchestrator alone, or outside load, doesn't.
+    heavy = [{ runId: "orchestrator-x", cores: 3, top: "node" }];
+    jobs.recheck(config);
+    assert.equal(jobs.isRunning(w), true, "nothing heavy of Bridge's workers: it goes");
+    await until("first turn done", () => !jobs.isRunning(w));
+    heavy = [{ runId: "t-heavy", cores: 6, top: "pytest ×8" }];
+    jobs.startFollowup(w, "stub:say=from-orchestrator", { config, by: "orchestrator-x" });
+    assert.deepEqual([jobs.isRunning(w), jobs.pendingCount(w)], [false, 1]);
+    // Yours goes, taking what waited with it.
+    jobs.startFollowup(w, "stub:say=yours", { config, queue: true });
+    assert.equal(jobs.isRunning(w), true);
+    await until("yours ran", () => !jobs.isRunning(w) && jobs.pendingCount(w) === 0);
+    assert.match(said(w), /yours/);
+    // Held again, the strain clearing lets it go on the next recheck.
+    jobs.startFollowup(w, "stub:say=after-strain", { config, by: "orchestrator-x" });
+    jobs.recheck(config);
+    assert.equal(jobs.isRunning(w), false);
+    strained = false;
+    jobs.recheck(config);
+    assert.equal(jobs.isRunning(w), true);
+    await until("after-strain ran", () => !jobs.isRunning(w));
+    // Switched off in Health, nothing waits.
+    strained = true;
+    store.writeConfig({ ...config, harness: { ...config.harness, strainHold: false } });
+    jobs.startFollowup(w, "stub:say=hold-off", { config: store.readConfig(), by: "orchestrator-x" });
+    assert.equal(jobs.isRunning(w), true);
+    await until("hold-off ran", () => !jobs.isRunning(w));
+  } finally {
+    Object.assign(load, { on, heavies });
+    const c = store.readConfig();
+    store.writeConfig({ ...c, harness: { ...c.harness, strainHold: true } });
+  }
+});
+
 test("a restart stops the agent's turns and resumes each in its own session; other agents' chats carry on", async () => {
   const up = require("../server/upgrades");
   const row = (id) => up.view().agents.find((a) => a.id === id);
