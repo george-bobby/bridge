@@ -70,8 +70,17 @@ function input(last) {
   return { command: String(last.raw || "").replace(/\\[nt]/g, " ") };
 }
 
-/** The open call's step: the last one the transcript kept, unless that's another tool's (a capped transcript keeps no new steps). */
-const open = (t) => (t.calls && t.last && (!t.tool || t.last.name === t.tool) ? t.last : null);
+/**
+ * The open call: its tool and input as the job keeps them (`tool`, `input`),
+ * never a capped transcript's last step, which is an earlier call's; with
+ * neither, the transcript's last step.
+ */
+function open(t) {
+  if (!t.calls) return null;
+  if (!t.tool) return t.last || null;
+  const same = !t.input && t.last && t.last.name === t.tool;
+  return { name: t.tool, raw: t.input || "", detail: (same && t.last.detail) || "" };
+}
 
 /** Cursor's wait on a background command the turn started. */
 const awaits = (t) => !!open(t) && open(t).name === "await";

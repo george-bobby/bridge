@@ -339,12 +339,20 @@ function actedSince(taskId, meta, info) {
   return (meta.actedAt || 0) > written && !settling(taskId).some((d) => !(info.auto && info.auto.has(d.id)));
 }
 
-/** An OUTCOME the orchestrator already acted on, as one line: which task, its status and TL;DR, its PR, how many notes, its Inbox ids. */
+/** An OUTCOME the orchestrator already acted on, as one line: which task, its status and TL;DR, its PR, how many bullets it handed over and notes, its Inbox ids. */
 function fold(text) {
   const [head, , said = "", ...rest] = String(text).split("\n");
-  const notes = rest.filter((l) => l.startsWith("- ")).length;
+  const count = { handed: 0, notes: 0 };
+  let under = "";
+  for (const l of rest) {
+    if (l === "notes:") under = "notes";
+    else if (/, per the worker \(/.test(l)) under = "handed";
+    else if (l.startsWith("- ") && under) count[under]++;
+    else under = "";
+  }
   const keep = rest.filter((l) => l.startsWith("PR: ") || l.startsWith("Inbox: "));
-  return [head, oneLine(said, 200), "already handled: you acted on this worker since", ...keep, notes && `notes: ${notes} (in its report)`].filter(Boolean).join(" · ");
+  const said2 = [count.handed && `handed to you: ${count.handed}`, count.notes && `notes: ${count.notes}`].filter(Boolean).join(", ");
+  return [head, oneLine(said, 200), "already handled: you acted on this worker since", ...keep, said2 && `${said2} (in its report)`].filter(Boolean).join(" · ");
 }
 
 /**

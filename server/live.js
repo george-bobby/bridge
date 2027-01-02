@@ -73,6 +73,7 @@ const turns = () =>
     calls: j.calls ? j.calls.size : 0,
     toolAt: j.calls && j.calls.size ? j.toolAt || 0 : 0,
     tool: j.openTool || "",
+    input: j.openInput || "",
     last: j.lastTool ? j.lastTool() : null,
     awaiting: !!(j.asks && j.asks.size),
     idle: !!(j.idle && j.idle()),

@@ -173,6 +173,12 @@ test("a wait past a step's 200-character detail is still a wait; Cursor's await 
   assert.deepEqual(run(138 * MIN, wait), []);
   assert.deepEqual(run(MIN, wait), ["await"]);
   assert.equal(shown("await").kind, "quiet");
+  // Past the transcript's cap, a second await in a row: its own block, as the job keeps its input, not the last step kept.
+  fresh();
+  const t1 = clock;
+  const next = () => turn({ runId: "next", agent: "cursor", calls: 1, toolAt: t1, lastEventAt: t1, tool: "await", input: JSON.stringify({ taskId: "2", blockUntilMs: 5 * MIN }), last: { name: "await", detail: "", raw: JSON.stringify({ taskId: "1", blockUntilMs: 119 * MIN }) } });
+  assert.deepEqual(run(59 * MIN, next), []);
+  assert.deepEqual(run(MIN, next), ["next"]);
 });
 
 test("long: only the turn's own time counts, not a call at work or Cursor's await on its background command; polling still does", () => {
