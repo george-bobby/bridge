@@ -1008,7 +1008,7 @@ function watchesPr(m) {
 
 /**
  * What the last look at the watched PRs found, for the app's background
- * strip (`watching`): runId -> [{ url, number, title, checks, counts, review,
+ * strip (`watching`): runId -> [{ url, number, title, draft, checks, counts, review,
  * auto }], one per PR the feed has open (the ones a look can wake it on),
  * when (`at`, ms), and why it couldn't read the feed (`error`).
  */
@@ -1043,7 +1043,7 @@ async function checkPrs() {
       for (const url of prsOf(m)) {
         const pr = byUrl.get(norm(url));
         if (!pr || pr.state !== "OPEN") continue;
-        (runs[m.id] = runs[m.id] || []).push({ url, number: pr.number, title: pr.title || "", checks: pr.checks || "", counts: pr.checkCounts || {}, review: pr.lastReview || null, decision: pr.review || "", auto });
+        (runs[m.id] = runs[m.id] || []).push({ url, number: pr.number, title: pr.title || "", draft: !!pr.draft, checks: pr.checks || "", counts: pr.checkCounts || {}, review: pr.lastReview || null, decision: pr.review || "", auto });
         const was = prior[norm(url)];
         const r = wake.look(pr, was);
         const failed = () => r.news.some((n) => n.startsWith("checks failed"));

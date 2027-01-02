@@ -2258,9 +2258,9 @@ function stuck() {
 }
 
 /**
- * What Bridge watches, in harness.watching's shape: the storefront's two PRs
- * (#482 green and waiting for payments' review, #479 red after a review
- * asked for changes), a Codex turn waiting to run again, and the Mac
+ * What Bridge watches, in harness.watching's shape: the storefront's three PRs
+ * (#482 green and waiting for payments' review, #486 a draft still running
+ * its checks, #479 red after a review asked for changes), a Codex turn waiting to run again, and the Mac
  * overloaded (load.view's shape): the rate-limit worker's test run is the
  * heavy one, and Spotlight indexes beside it. Demo has no tick.
  */
@@ -2273,6 +2273,7 @@ function watches(every) {
     error: "",
     pr: [
       { runId: "t-241125-web-124-apple-pay", url: `${GH}/482`, number: 482, title: "feat(checkout): Apple Pay in the payment step (WEB-124)", checks: "SUCCESS", counts: { pass: 7, fail: 0, pending: 0, skipped: 1 }, review: null, decision: "REVIEW_REQUIRED", auto },
+      { runId: "t-241125-web-124-apple-pay", url: `${GH}/486`, number: 486, title: "feat(checkout): Apple Pay in the order summary (WEB-124)", draft: true, checks: "PENDING", counts: { pass: 3, fail: 0, pending: 5, skipped: 0 }, review: null, decision: "", auto },
       { runId: "t-241125-web-131-rate-limit", url: `${GH}/479`, number: 479, title: "feat(api): rate-limit the search endpoint per API key (WEB-131)", checks: "FAILURE", counts: { pass: 5, fail: 2, pending: 0, skipped: 1 }, review: { by: "jordan-payments", at: iso(5000), state: "CHANGES_REQUESTED" }, decision: "CHANGES_REQUESTED", auto },
     ],
     retry: [{ runId: "t-241125-web-136-edge-images", agent: "Codex", why: "stream disconnected before completion: Connection refused", checks: 3, max: 30, next: Date.now() + 100_000 }],

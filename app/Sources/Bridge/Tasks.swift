@@ -256,12 +256,12 @@ struct TaskStrip: View {
         }
     }
 
-    /// What the first running task is doing, else what a lone watch reads.
+    /// What the first running task is doing, else what a lone watch reads, else the PRs' checks ("2 failing · 1 running").
     @ViewBuilder func detail(live: [AgentTask], watches: [Watch]) -> some View {
-        if let t = live.first {
-            Text(t.activity.isEmpty ? t.title : t.activity).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.tail)
-        } else if watches.count == 1, let w = watches.first {
-            Text(w.status).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.tail)
+        let words = live.first.map { $0.activity.isEmpty ? $0.title : $0.activity }
+            ?? (watches.count == 1 ? watches[0].status : Watch.tally(watches))
+        if !words.isEmpty {
+            Text(words).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.tail)
         }
     }
 }
@@ -322,7 +322,7 @@ struct TaskListPanel: View {
 
     /// What Bridge watches, and while this chat's turn runs, the stuck check every turn gets.
     @ViewBuilder func watching(_ watches: [Watch]) -> some View {
-        if !watches.isEmpty { SectionLabel(text: "Bridge is watching", count: watches.count) }
+        if !watches.isEmpty { watchingLabel(watches) }
         ForEach(watches) { w in WatchRow(watch: w, scope: runId, dismiss: dismiss) }
         if model.inTurn(runId) && !watches.contains(where: { $0.kind == .stuck && $0.runId == runId }) {
             Label("While a turn runs, Bridge flags it after 20 min without output (60 while a tool runs, 15 when the tool's processes use no CPU) or 3 hours in all.", systemImage: "eye")
@@ -331,6 +331,16 @@ struct TaskListPanel: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 10.z).padding(.vertical, 8.z)
         }
+    }
+
+    /// One look reads every watched PR, so its countdown and what it wakes a chat on are said here once.
+    func watchingLabel(_ watches: [Watch]) -> some View {
+        let pr = watches.first { $0.kind == .pr && $0.next > 0 }
+        return SectionLabel(text: "Bridge is watching", count: watches.count)
+            .overlay(alignment: .bottomTrailing) {
+                if let pr { WatchNext(watch: pr, font: T.ui(10.5), color: T.text3).padding(.trailing, 10.z).padding(.bottom, 4.z) }
+            }
+            .help(watches.contains { $0.kind == .pr } ? "Bridge wakes a PR's chat when its checks finish or someone else reviews it" : "")
     }
 
     func row(_ t: AgentTask) -> some View {
