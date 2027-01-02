@@ -161,6 +161,59 @@ test("hung: an open call whose own processes used no CPU for 15 min; CPU moving,
   assert.equal(shown("h"), undefined);
 });
 
+test("a wait past a step's 200-character detail is still a wait; Cursor's await is quiet only 20 min past its own block", () => {
+  fresh();
+  const t0 = clock;
+  // A poll loop whose `sleep` the step's detail cut off: its input has it.
+  const loop = `for i in $(seq 1 115); do rg -q "${"x".repeat(180)}" out.log && break; sleep 30; done`;
+  const poll = () => turn({ runId: "loop", calls: 1, toolAt: t0, lastEventAt: t0, toolCpu: { at: clock, procs: 1, cpu: 2, pids: [] }, last: { name: "Bash", detail: loop.slice(0, 200), raw: JSON.stringify({ command: loop }) } });
+  assert.deepEqual(run(50 * MIN, poll), [], "never hung");
+  // Cursor's await on a background command, blocking up to 119 min.
+  const wait = () => turn({ runId: "await", agent: "cursor", calls: 1, toolAt: t0, lastEventAt: t0, last: { name: "await", detail: "", raw: JSON.stringify({ taskId: "841071", blockUntilMs: 119 * MIN }) } });
+  assert.deepEqual(run(138 * MIN, wait), []);
+  assert.deepEqual(run(MIN, wait), ["await"]);
+  assert.equal(shown("await").kind, "quiet");
+  // Past the transcript's cap, a second await in a row: its own block, as the job keeps its input, not the last step kept.
+  fresh();
+  const t1 = clock;
+  const next = () => turn({ runId: "next", agent: "cursor", calls: 1, toolAt: t1, lastEventAt: t1, tool: "await", input: JSON.stringify({ taskId: "2", blockUntilMs: 5 * MIN }), last: { name: "await", detail: "", raw: JSON.stringify({ taskId: "1", blockUntilMs: 119 * MIN }) } });
+  assert.deepEqual(run(59 * MIN, next), []);
+  assert.deepEqual(run(MIN, next), ["next"]);
+});
+
+test("long: only the turn's own time counts, not a call at work or Cursor's await on its background command; polling still does", () => {
+  fresh();
+  const t0 = clock;
+  let used = 0;
+  // A fresh-clone gate: its processes at work for 5 hours.
+  const gate = (now) => turn({ runId: "gate", agent: "cursor", lastEventAt: now, calls: 1, tool: "Bash", toolAt: t0, last: { name: "Bash", detail: "make ci" }, toolCpu: { at: now, procs: 4, cpu: (used += 20), pids: [] } });
+  assert.deepEqual(run(5 * 60 * MIN, gate), []);
+  // Awaits on background commands, 9 minutes in every 10, then its own time only: long at 3 h of that.
+  fresh();
+  const t1 = clock;
+  const awaits = (now) => {
+    const m = Math.floor((now - t1) / MIN);
+    const waits = m < 4 * 60 && m % 10 < 9;
+    return turn({ runId: "awaits", agent: "cursor", lastEventAt: waits ? t1 + (m - (m % 10)) * MIN : now, calls: 1, toolAt: t1, last: waits ? { name: "await", raw: JSON.stringify({ blockUntilMs: 30 * MIN }) } : { name: "Shell", detail: "gh pr checks 1" } });
+  };
+  assert.deepEqual(run(4 * 60 * MIN + 155 * MIN, awaits), []);
+  assert.deepEqual(run(2 * MIN, awaits), ["awaits"]);
+  assert.equal(shown("awaits").kind, "long");
+  // Polling CI in a loop of waits: its own time, long at 3 h as before.
+  fresh();
+  const t2 = clock;
+  // A poller whose own processes use CPU too.
+  let spent = 0;
+  const poll = (now) => turn({ runId: "polls", lastEventAt: now, calls: 1, toolAt: t2, last: { name: "Bash", detail: "sleep 590; gh pr checks 1" }, toolCpu: { at: now, procs: 1 + (Math.floor((now - t2) / MIN) % 2), cpu: (spent += 1), pids: [] } });
+  assert.deepEqual(run(179 * MIN, poll), []);
+  assert.deepEqual(run(MIN, poll), ["polls"]);
+  // A capped transcript's last step, an await long done, isn't the call open now.
+  fresh();
+  const capped = (now) => turn({ runId: "capped", agent: "cursor", lastEventAt: now, calls: 1, tool: "Shell", last: { name: "await", raw: JSON.stringify({ blockUntilMs: 30 * MIN }) } });
+  assert.deepEqual(run(179 * MIN, capped), []);
+  assert.deepEqual(run(MIN, capped), ["capped"]);
+});
+
 /* ---------------------------------------------------- against a server */
 
 const ENV = {

@@ -706,6 +706,18 @@ function quietQueued(runId, key) {
   queueChanged(runId);
   return true;
 }
+/**
+ * Messages still waiting under `key` (a worker's OUTCOMEs, a riding one and
+ * a newer one that opens a turn alike) that its orchestrator has since acted
+ * on: `fold(text)` takes each one's place, riding along with the next turn
+ * instead of opening one. Once per message.
+ */
+function foldQueued(runId, key, fold) {
+  const ms = (pending.get(runId) || []).filter((x) => x.key === key && !x.folded);
+  for (const m of ms) Object.assign(m, { text: fold(m.text), quiet: true, folded: true });
+  if (ms.length) queueChanged(runId);
+  return ms.length > 0;
+}
 /** A schedule's run in this chat still goes: its turn runs, or it waits in the queue. */
 const scheduleBusy = (runId, id) => (running.get(runId) || {}).schedule === id || (pending.get(runId) || []).some((m) => m.schedule === id);
 
@@ -1300,6 +1312,7 @@ module.exports = {
   together,
   ride,
   quietQueued,
+  foldQueued,
   answerAsk,
   defer,
   stop,

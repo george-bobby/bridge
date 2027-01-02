@@ -319,6 +319,56 @@ function relayText(taskId, name, { status, text, title, parsed, decisions, auto,
   return lines.join("\n");
 }
 
+/** A task's open questions and action requests relay leaves its orchestrator to settle (not your own calls). */
+const settling = (taskId) => tasks.openDecisions().filter((d) => d.taskId === taskId && (d.kind === "question" || d.kind === "action") && !ownCall(d));
+
+/**
+ * The orchestrator acted on this worker (`acted`) after it last wrote its
+ * report, say it read the file mid-turn and followed up before the worker's
+ * turn ended, and the report leaves it nothing to settle. What the turn's
+ * end found (tasks it started that failed, open task-list items) is news.
+ */
+function actedSince(taskId, meta, info) {
+  let written;
+  try {
+    written = Math.floor(fs.statSync(tasks.paths(taskId).report).mtimeMs / 1000);
+  } catch {
+    return false;
+  }
+  if ((info.failed || []).length || (info.open || []).length) return false;
+  return (meta.actedAt || 0) > written && !settling(taskId).some((d) => !(info.auto && info.auto.has(d.id)));
+}
+
+/** An OUTCOME the orchestrator already acted on, as one line: which task, its status and TL;DR, its PR, how many bullets it handed over and notes, its Inbox ids. */
+function fold(text) {
+  const [head, , said = "", ...rest] = String(text).split("\n");
+  const count = { handed: 0, notes: 0 };
+  let under = "";
+  for (const l of rest) {
+    if (l === "notes:") under = "notes";
+    else if (/, per the worker \(/.test(l)) under = "handed";
+    else if (l.startsWith("- ") && under) count[under]++;
+    else under = "";
+  }
+  const keep = rest.filter((l) => l.startsWith("PR: ") || l.startsWith("Inbox: "));
+  const said2 = [count.handed && `handed to you: ${count.handed}`, count.notes && `notes: ${count.notes}`].filter(Boolean).join(", ");
+  return [head, oneLine(said, 200), "already handled: you acted on this worker since", ...keep, said2 && `${said2} (in its report)`].filter(Boolean).join(" · ");
+}
+
+/**
+ * The orchestrator acted on a worker (a follow-up, an answer, a relaunch) or
+ * its PR merged: what it reported so far is handled. Its OUTCOME still queued
+ * for the orchestrator folds to one line riding along instead of a turn, and
+ * one about a report written before now folds as it's relayed, unless relay
+ * leaves the orchestrator a question or action request of it to settle.
+ */
+function acted(taskId) {
+  if (projects.isOrchestrator(taskId) || !tasks.readMeta(taskId)) return;
+  tasks.writeMeta(taskId, { actedAt: now() });
+  if (settling(taskId).length || !jobs.foldQueued(orchestratorFor(taskId), `report:${taskId}`, fold)) return;
+  tasks.appendEvent({ taskId, name: "relay-folded", text: "its OUTCOME waited while the orchestrator acted on it: one line, no turn of its own" });
+}
+
 /** A report that's done for now and asks nothing: ready for review or a pushed follow-up, no question, action request, to-do or For-you bullet handed over. */
 const routine = (name, parsed) =>
   name === "report" && !!parsed && ["ready-for-review", "pushed-follow-up"].includes(parsed.status) && !parsed.questions.length && !parsed.actions.length && !(parsed.yours || []).length && !(parsed.handed || []).length;
@@ -340,6 +390,11 @@ function relayOutcome(taskId, name, info) {
   const known = new Set(meta.lastRelayNotes || []);
   const quiet = name === "report" && meta.lastRelayFacts === facts && notes.every((n) => known.has(n)) && !(info.decisions || []).length && !(info.todos || []).length;
   tasks.writeMeta(taskId, { lastRelay: key, lastRelayFacts: facts, lastRelayNotes: notes });
+  if (name === "report" && actedSince(taskId, meta, info)) {
+    jobs.ride(orchestratorFor(taskId), fold(relayText(taskId, name, info)), `report:${taskId}`, { from: taskId });
+    tasks.appendEvent({ taskId, name: "relay-folded", text: "the orchestrator acted on this worker after it wrote this report: one line, no turn of its own" });
+    return true;
+  }
   // A report is the worker's own word: its chat's name heads it in the orchestrator's; Bridge's notices (stuck, gone) stay Bridge's.
   const from = name === "report" ? taskId : "";
   if (!quiet) return send(orchestratorFor(taskId), relayText(taskId, name, info), { key: `report:${taskId}`, routine: routine(name, info.parsed), from });
@@ -469,6 +524,7 @@ async function merge(taskId, { by = "", gh = ghJson } = {}) {
   await gh(["pr", "merge", url, allows.mergeCommitAllowed === false ? (allows.squashMergeAllowed === false ? "--rebase" : "--squash") : "--merge"], { raw: true, env: as });
   require("./sources").prChanged([url]);
   tasks.writeMeta(taskId, { status: "merged", mergedAt: now(), prUrls: [...new Set([...(meta.prUrls || []), url])] });
+  acted(taskId);
   log(`merged ${url}`, { taskId, by: by || "bridge" });
   return { merged: true, url };
 
@@ -1362,13 +1418,15 @@ async function followup(id, raw, { mode = "", schedule = "", by = "", replace = 
   const c = /^\/compact(?:\s+([\s\S]*))?$/.exec(text);
   if (c && !jobs.isRunning(id) && !jobs.held()) return { compacted: true, native: jobs.compact(id, { config: store.readConfig(), instructions: c[1] || "" }).native };
   const config = store.readConfig();
-  if (mode === "steer") return jobs.steer(id, text, { config, by });
-  if (mode === "interrupt") return jobs.interrupt(id, text, { config, by });
+  // Acting on a worker, once it's accepted: what it reported so far is handled.
+  const did = (out) => (projects.isOrchestrator(by) && acted(id), out);
+  if (mode === "steer") return did(jobs.steer(id, text, { config, by }));
+  if (mode === "interrupt") return did(jobs.interrupt(id, text, { config, by }));
   // A Slack-thread chat that was never started gets a worktree and a
   // brief first: whatever you type into it lands on an ordinary worker.
   const pre = store.loadRun(id);
   if (pre && !pre.setup && !store.hasSession(pre) && pre.channelId && pre.threadTs && !tasks.exists(id)) await prepareSlack(id, { words: text });
-  const msg = jobs.startFollowup(id, text, { config, queue: true, by, ...(schedule ? { schedule, label: "schedule" } : {}) });
+  const msg = did(jobs.startFollowup(id, text, { config, queue: true, by, ...(schedule ? { schedule, label: "schedule" } : {}) }));
   return { message: msg, queued: !!(msg && msg.queued), ...(msg && msg.queued ? { id: msg.id, held: msg.held, position: msg.position } : {}) };
 }
 
@@ -1402,7 +1460,8 @@ function promoteQueued(id, qid, mode, by) {
 
 /** `tag`: its event's, for Bridge's own retry (rewind.resume). */
 async function relaunch(taskId, note = "", { event = true, by = "", tag = null } = {}) {
-  if (jobs.isRunning(taskId) && stuck.get(taskId)) return unstick(taskId, { note, by });
+  const did = (out) => (by === "orchestrator" && acted(taskId), out);
+  if (jobs.isRunning(taskId) && stuck.get(taskId)) return did(unstick(taskId, { note, by }));
   if (jobs.isRunning(taskId)) throw new Error("that worker is running; send a follow-up instead");
   const run = store.loadRun(taskId);
   if (!run) throw new Error("unknown task");
@@ -1415,13 +1474,15 @@ async function relaunch(taskId, note = "", { event = true, by = "", tag = null }
   // Any agent's session carries on with a note (another agent's gets a handoff);
   // with none at all the task starts over.
   if (!store.hasSession(run)) {
-    return jobs.startTask(taskId, { config: store.readConfig(), note: "Relaunched." });
+    return did(jobs.startTask(taskId, { config: store.readConfig(), note: "Relaunched." }));
   }
   const meta = tasks.readMeta(taskId) || {};
-  return jobs.startFollowup(
-    taskId,
-    `[harness] You were interrupted (last state: ${meta.status || "unknown"}). Pick up where you left off: check the worktree's git status and your report, then continue toward the definition of done. ${noteOf(note, by)}`.trim(),
-    { config: store.readConfig(), role: "harness", label: "relaunch" }
+  return did(
+    jobs.startFollowup(
+      taskId,
+      `[harness] You were interrupted (last state: ${meta.status || "unknown"}). Pick up where you left off: check the worktree's git status and your report, then continue toward the definition of done. ${noteOf(note, by)}`.trim(),
+      { config: store.readConfig(), role: "harness", label: "relaunch" }
+    )
   );
 }
 
@@ -1449,6 +1510,7 @@ async function decide(id, { answer = "", action = "answer", by = "", via = "" } 
     throw Object.assign(new Error(`${id} is ${env.slackUserName}'s own call (it deletes, rewrites or publishes their data, or the worker says so): ${env.slackUserName} answers it in the Inbox`), { forbidden: true });
   }
   const rec = await settle(d, { answer, action, by });
+  if (by === "orchestrator" && (action === "answer" || action === "dismiss")) acted(d.taskId);
   // Move to To-dos: the ask closes and waits in your to-dos, to tick off later. A plain dismiss just closes it.
   if (action === "todo") tasks.addTodo({ key: `dismissed:${d.id}`, text: d.text, taskId: d.taskId, kind: d.kind, decisionId: d.id });
   // What's settled goes in Activity, tagged with who settled it. Put off or moved to your to-dos, it isn't settled:

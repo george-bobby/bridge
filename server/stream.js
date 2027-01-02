@@ -483,7 +483,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       else if (cb.type === "tool_use") {
         step = { kind: "tool", name: cb.name || "tool", detail: "", id: cb.id || "" };
         const j = running.get(runId);
-        if (j) j.openTool = cb.name || "tool";
+        if (j) Object.assign(j, { openTool: cb.name || "tool", openInput: "" });
         if (j && j.calls && cb.id) opened(j, cb.id);
       }
       if (!step) return;
@@ -761,7 +761,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     owner.calls = new Set();
     owner.lastTool = () => {
       const steps = (live && live.steps) || [];
-      for (let i = steps.length - 1; i >= 0; i--) if (steps[i].kind === "tool") return { name: steps[i].name, detail: steps[i].detail || "" };
+      for (let i = steps.length - 1; i >= 0; i--) if (steps[i].kind === "tool") return { name: steps[i].name, detail: steps[i].detail || "", raw: steps[i].raw || "" };
       return null;
     };
   }
@@ -913,6 +913,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       owner.msgId = id;
       owner.reportHashBefore = live?.reportBefore || "";
       owner.openTool = "";
+      owner.openInput = "";
       owner.calls.clear();
       owner.steers = [];
     }
@@ -1139,6 +1140,9 @@ function wire(child, runId, msgId, kind, gate = null) {
           const known = block.id ? toolStep.get(block.id) : undefined;
           const detail = describeTool(block);
           const raw = rawInput(block.name, block.input);
+          // The open call's input, kept apart from the transcript (a capped one keeps no new steps): server/stuck.js.
+          const jo = running.get(runId);
+          if (jo) jo.openInput = raw;
           // Its to-do list is the chat's task list, whichever agent wrote it (server/plan.js).
           if (TODO_TOOLS.has(block.name) && kind !== "compact") {
             try {
@@ -1197,7 +1201,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     // `git push`; only the result tells you it was rejected.
     if (ev.type === "user" && ev.message && Array.isArray(ev.message.content)) {
       const j = running.get(runId);
-      if (j) j.openTool = "";
+      if (j) Object.assign(j, { openTool: "", openInput: "" });
       for (const block of ev.message.content) {
         if (block.type !== "tool_result") continue;
         if (j && j.calls) j.calls.delete(block.tool_use_id);
