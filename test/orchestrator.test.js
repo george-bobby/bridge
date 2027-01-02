@@ -369,7 +369,8 @@ test("an OUTCOME the orchestrator acted on since the report is one line riding a
     await relay(false);
   });
   await waitFor(idle(orch), 15000, "orchestrator idle");
-  const relays = async (id) => (((await api("GET", `/api/runs/${orch}`)).run || {}).messages || []).filter((m) => m.role === "relay" && m.text.includes(id));
+  // A turn's own OUTCOME, or one in its parts (what rode along goes first).
+  const relays = async (id) => (((await api("GET", `/api/runs/${orch}`)).run || {}).messages || []).filter((m) => m.role === "relay" && [m, ...(m.parts || [])].some((p) => p.text.includes(id) && !p.text.includes("already handled")));
   const prompts = () => stubLines(orch).filter((l) => typeof l.prompt === "string").map((l) => l.prompt);
   const folded = (id) => eventsOf(id).filter((e) => e.name === "relay-folded");
   const busy = async () => {
