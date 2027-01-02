@@ -589,12 +589,12 @@ async function onJobEnd(e) {
     }
     // Nothing queued behind it, so every relay turn has run: what relay held for it and it left is yours.
     if (!jobs.drain(runId) && role === "orchestrator") {
-      // Its task list after your message: the items no worker owns, checked once.
+      // Its task list after your message: the items no worker owns, each checked once.
       const run = result && !failed && why !== "stopped" && mode !== "plan" ? store.loadRun(runId) : null;
       const key = run ? checkKey(run, msgId, null) : "";
       const items = key ? plan.view(runId) : [];
-      const open = key && plan.read(runId).checked !== key ? plan.open(items) : [];
-      if (open.length && !plan.checked(runId, key) && (await check(runId, { open, items }))) return;
+      const open = key && plan.read(runId).checked !== key ? plan.unlisted(runId, plan.open(items)) : [];
+      if (open.length && !plan.checked(runId, key, open) && (await check(runId, { open, items }))) return;
       release(runId);
       // Cursor's questions and plan wait for you (an orchestrator's chat is yours, relay or not).
       if (result && !failed) jobs.defer(runId, msgId, { planning: mode === "plan" });
@@ -638,8 +638,8 @@ async function onJobEnd(e) {
 
   // One check turn before the turn's end stands: a ready report with something
   // it started that failed or was cut off (once per task, started.unchecked),
-  // or task-list items still open after your message or a ready report (once each).
-  // Not while it waits on you: a plan to approve, or a report that asks.
+  // or task-list items still open after your message or a ready report (once each,
+  // and each item in one check only). Not while it waits on you: a plan to approve, or a report that asks.
   const waits = mode === "plan" || (!!r && ["needs-input", "blocked"].includes(r.parsed.status));
   const run = !later && !waits && result && !failed ? store.loadRun(runId) : null;
   const left = run && r ? whatStarted.unchecked(run, meta.checkFrom || e.startedAt) : [];
@@ -648,10 +648,10 @@ async function onJobEnd(e) {
   const fresh = ready ? left.filter((t) => !seen.has(t.id)) : [];
   const items = run ? plan.view(runId) : [];
   const key = run ? checkKey(run, msgId, ready && r) : "";
-  const open = key && plan.read(runId).checked !== key ? plan.open(items) : [];
+  const open = key && plan.read(runId).checked !== key ? plan.unlisted(runId, plan.open(items)) : [];
   if (fresh.length || open.length) {
     if (fresh.length) tasks.writeMeta(runId, { checkedTasks: [...seen, ...fresh.map((t) => t.id)].slice(-100), checkFrom: meta.checkFrom || e.startedAt });
-    if (key) plan.checked(runId, key);
+    if (key) plan.checked(runId, key, open);
     if (await check(runId, { failed: fresh, open, items, report: !!r })) return;
   }
   if (meta.checkFrom) tasks.writeMeta(runId, { checkFrom: null, failedTasks: left.map((t) => t.id) });
@@ -1044,15 +1044,18 @@ async function checkPrs() {
         const pr = byUrl.get(norm(url));
         if (!pr || pr.state !== "OPEN") continue;
         (runs[m.id] = runs[m.id] || []).push({ url, number: pr.number, title: pr.title || "", checks: pr.checks || "", counts: pr.checkCounts || {}, review: pr.lastReview || null, decision: pr.review || "", auto });
-        const r = wake.look(pr, prior[norm(url)]);
-        if (r.news.some((n) => n.startsWith("checks failed"))) await rerunStarved(m, pr, prior[norm(url)], r);
+        const was = prior[norm(url)];
+        const r = wake.look(pr, was);
+        const failed = () => r.news.some((n) => n.startsWith("checks failed"));
+        if (failed() && !(was && was.optional && was.optional.at === tally(pr))) await rerunStarved(m, pr, was, r);
+        if (failed()) await notRequired(m, pr, was, r);
         seen[norm(url)] = r.seen;
         if (r.news.length) (merges && r.news.every((n) => n.startsWith("checks passed")) ? green : woke).push({ pr, news: r.news });
       }
       if (JSON.stringify(seen) !== JSON.stringify(prior)) tasks.writeMeta(m.id, { prSeen: seen });
       if (green.length) {
         for (const w of green) tasks.appendEvent({ taskId: m.id, name: "pr-ready", text: `PR #${w.pr.number}: ${w.news.join("; ")}; told the orchestrator` });
-        send(orchestratorFor(m.id), wake.ready(m.id, titleOf(m.id), green), { key: `checks:${m.id}` });
+        send(orchestratorFor(m.id), wake.ready(m.id, titleOf(m.id), green, { user: env.slackUserName }), { key: `checks:${m.id}` });
       }
       if (!woke.length) continue;
       for (const w of woke) tasks.appendEvent({ taskId: m.id, name: "pr-wake", text: `PR #${w.pr.number}: ${w.news.join("; ")}` });
@@ -1091,6 +1094,36 @@ async function rerunStarved(m, pr, was, r) {
   r.seen.reran = { head: pr.head, n: re.n, at: re.at };
   const names = [...new Set(re.jobs.map((j) => j.name))].join(", ");
   tasks.appendEvent({ taskId: m.id, name: "pr-rerun", text: `PR #${pr.number}: ${names} never got a runner; Bridge re-ran ${re.jobs.length === 1 ? "it" : "them"} (${re.n} of ${rerun.MAX} for this commit)` });
+}
+
+/** A PR's head and the feed's check counts: what a look at its required checks holds for until it moves. */
+const tally = (pr) => {
+  const c = pr.checkCounts || {};
+  return `${pr.head}:${c.pass || 0}/${c.fail || 0}/${c.pending || 0}`;
+};
+
+/**
+ * A PR whose failed checks are none of them required (branch protection's):
+ * nothing its worker can fix, so no "checks failed" for it. The wake waits
+ * on the required ones instead, what was seen of its checks kept meanwhile so
+ * a later look asks again, once the counts move (`optional`, per head): passed
+ * once they all pass (said once per head), failed if one fails, the same
+ * head's too.
+ */
+async function notRequired(m, pr, was, r) {
+  const held = r.seen.optional;
+  let req = null;
+  if (!held || held.at !== tally(pr)) {
+    const as = await accounts.ghEnv((projects.get(projectOf(m.id)) || {}).github).catch(() => ({}));
+    req = await rerun.required(pr.url, as);
+    if (!req || req.fail) return void delete r.seen.optional;
+  }
+  r.news = r.news.filter((n) => !n.startsWith("checks failed"));
+  r.seen.final = (was && was.final) || "";
+  if (!req) return;
+  const passed = !req.pending;
+  r.seen.optional = { at: tally(pr), passed: passed || !!(held && held.passed) };
+  if (passed && !(held && held.passed) && !pr.draft) r.news.unshift(`checks passed (${req.pass} required; ${(pr.checkCounts || {}).fail || "some"} not required failed)`);
 }
 
 /**

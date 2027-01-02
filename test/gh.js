@@ -10,7 +10,8 @@
  * accounts it lists, and `api repos/<slug>` says whether that account can
  * see it (a 404 when not). $FAKE_GH_STATE, a JSON file when it exists, gives a
  * listed PR its checks and reviews: { <url>: { head, checks, counts: { pass,
- * fail, pending }, reviews: [{ by, at, state }] } }, and `fail: true` fails the feed's searches (offline). `pr create` opens #99 in acme/web as that account.
+ * fail, pending }, reviews: [{ by, at, state }], required, optional: [{ name, bucket }] } }, and `fail: true` fails the feed's searches (offline).
+ * `pr checks <url> [--required]` answers from its `required` (and `optional`) checks, exiting 8 while one is pending; with none it fails. `pr create` opens #99 in acme/web as that account.
  * No GH_TOKEN is the active account, alex. Every graphql, `pr list` and `pr create` call is appended to $FAKE_GH_LOG.
  */
 const ACCOUNTS = { alex: { id: 7, name: "Alex Rivera", email: "alex@example.com", token: "tok-alex" }, "alex-work": { id: 42, name: "", email: null, token: "tok-work" } };
@@ -101,6 +102,19 @@ if (has("auth", "status")) {
     process.exit(1);
   }
   process.stdout.write(JSON.stringify(r.prs || []));
+} else if (has("pr", "checks")) {
+  let live = {};
+  try {
+    live = JSON.parse(require("fs").readFileSync(process.env.FAKE_GH_STATE, "utf8"));
+  } catch {}
+  const s = live[a[2]] || {};
+  const list = a.includes("--required") ? s.required : s.required && [...s.required, ...(s.optional || [])];
+  if (!list) {
+    if (a.includes("--required")) process.stderr.write("no required checks reported on the 'x' branch\n");
+    process.exit(1);
+  }
+  process.stdout.write(JSON.stringify(list));
+  if (list.some((c) => c.bucket === "pending")) process.exit(8);
 } else if (has("api", "graphql")) {
   const me = process.env.GH_TOKEN ? (byToken() || [])[0] : "alex";
   if (!me) process.exit(1);

@@ -358,6 +358,7 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
   } catch {}
   // Codex takes the guard and a role's MCP pick per process; Cursor and Devin read the guard from their files (home.js guardHooks), Cursor headless loads every MCP server it's given, and Devin's ACP only adds.
   const mcpOff = agent === "codex" ? codexMcpOff(mcpPolicy(role, config, projectOf(run)), workdir) : [];
+  if (agent === "cursor" && sessionId && opts.permissionMode !== "plan") require("./history").cursorLeavePlan(sessionId);
   const turn = { workdir, sessionId, permissionMode: opts.permissionMode, model: tuned.model, effort: agent === "codex" ? tuned.effort : "", tier: tuned.tier, window: agent === "codex" ? tuned.window : 0, memoryDir, taskDir: dir, compact: kind === "compact", guard: agent === "codex" ? guardCommand("codex") : "", mcpOff, fork: fork && kind !== "compact" ? { from: fork.from, at: fork.at } : null };
   const cmd = agents.command(agent, turn);
   const child = spawn(cmd.bin, cmd.args, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: { ...sessionEnv(run, role, workdir), ...cmd.env } });

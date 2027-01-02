@@ -13,7 +13,8 @@
  *            they never wake it (no loop)
  *
  * Failed checks that are all CI jobs no runner picked up are re-run instead
- * (server/rerun.js), and the re-run's result wakes it.
+ * (server/rerun.js), and the re-run's result wakes it. Failed checks none
+ * of which is required wait on the required ones (harness.notRequired).
  *
  * Pending never wakes. The first look at a PR only records it, so a restart
  * or a newly linked PR wakes nothing that happened before Bridge watched.
@@ -44,6 +45,8 @@ function look(pr, was) {
   const seen = { final: final || (was && was.final) || "", reviewAt: [reviewAt, (was && was.reviewAt) || ""].sort().pop() };
   // Re-runs of jobs that never got a runner (server/rerun.js), counted per head.
   if (was && was.reran && was.reran.head === pr.head) seen.reran = was.reran;
+  // Its required checks' last look while only others failed (harness.notRequired), per head.
+  if (was && was.optional && String(was.optional.at).startsWith(`${pr.head}:`)) seen.optional = was.optional;
   if (!was) return { seen, news: [] };
   const news = [];
   if (final && final !== was.final && !(pr.draft && FINAL[pr.checks] === "passed")) {
@@ -65,10 +68,12 @@ function text(woke, { merge = false } = {}) {
 /**
  * Relay on, a PR passing its checks while its worker's report says it's
  * ready: the merge is the orchestrator's, so the news goes there and the
- * worker, with nothing left to do, gets no turn.
+ * worker, with nothing left to do, gets no turn. Only checks no rule
+ * requires failing: `merge` still refuses red CI, so that merge is the user's.
  */
-function ready(taskId, title, woke) {
-  return `[harness] CHECKS · task ${taskId} · "${title}"\n${said(woke)}, and its report is ready: merge it (\`merge ${taskId}\`) unless the report leaves something open.`;
+function ready(taskId, title, woke, { user = "the user" } = {}) {
+  const red = woke.some((w) => w.news.some((n) => n.includes("not required failed")));
+  return `[harness] CHECKS · task ${taskId} · "${title}"\n${said(woke)}, and its report is ready: ${red ? `\`merge\` never merges red CI, so the merge is ${user}'s: say so` : `merge it (\`merge ${taskId}\`) unless the report leaves something open`}.`;
 }
 
 module.exports = { look, text, ready, lastReview };

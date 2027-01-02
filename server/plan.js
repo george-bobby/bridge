@@ -18,10 +18,10 @@ const { readJson, writeJson, oneLine } = require("./text");
 const MAX = 50;
 const fileOf = (id) => path.join(env.dataDir, "tasks", id, "plan.json");
 
-/** The stored list: `items` [{ id, text, status, key?, worker? }], `next` id, `checked` (what the last check ran for). */
+/** The stored list: `items` [{ id, text, status, key?, worker? }], `next` id, `checked` (what the last check ran for), `listed` (the items a check named). */
 function read(id) {
   const s = readJson(fileOf(id), null) || {};
-  return { items: Array.isArray(s.items) ? s.items : [], next: Number(s.next) || 1, checked: String(s.checked || "") };
+  return { items: Array.isArray(s.items) ? s.items : [], next: Number(s.next) || 1, checked: String(s.checked || ""), listed: Array.isArray(s.listed) ? s.listed : [] };
 }
 
 function write(id, state) {
@@ -138,13 +138,22 @@ const open = (items) => items.filter((x) => !x.worker && (x.status === "pending"
 const MARK = { completed: "x", in_progress: ">", cancelled: "-" };
 const lines = (items, all = items) => items.map((x) => `${all.indexOf(x) + 1}. [${MARK[x.status] || " "}] ${x.text}${x.worker ? ` (worker \`${x.worker}\`)` : ""}`);
 
-/** The check ran for `key` (a prompt's message id, a report's hash): once each. */
-function checked(id, key) {
+const named = (x) => `${x.id}:${x.text}`;
+
+/** Of `items` (open ones), those no check has named yet: each is named once, and its turn said then why it's left. */
+const unlisted = (id, items) => {
+  const seen = new Set(read(id).listed);
+  return items.filter((x) => !seen.has(named(x)));
+};
+
+/** The check ran for `key` (a prompt's message id, a report's hash), naming `items`: once each. */
+function checked(id, key, items = []) {
   const state = read(id);
   if (state.checked === key) return true;
   state.checked = key;
+  state.listed = [...new Set([...state.listed, ...items.map(named)])].slice(-2 * MAX);
   write(id, state);
   return false;
 }
 
-module.exports = { read, op, fold, link, view, open, lines, checked, fileOf };
+module.exports = { read, op, fold, link, view, open, unlisted, lines, checked, fileOf };

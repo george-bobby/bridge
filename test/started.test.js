@@ -8,7 +8,7 @@ const test = require("node:test");
 const assert = require("node:assert");
 
 const PORT = 30000 + Math.floor(Math.random() * 498);
-const { api, waitFor, statusIs, idle, spawnTask, messagesOf, eventsOf, meta, relay, cli, cliAs } = require("./rig")(PORT);
+const { api, waitFor, statusIs, idle, spawnTask, messagesOf, eventsOf, meta, relay, cli, cliAs, ticks } = require("./rig")(PORT);
 
 const userTexts = async (id) => (await messagesOf(id)).filter((m) => m.role === "user" || m.role === "harness").map((m) => m.text);
 const started = async (id) => api("GET", `/api/runs/${id}/started`);
@@ -121,6 +121,22 @@ test("an orchestrator's spawn is an item on its list that ticks once the worker 
   assert.doesNotMatch(c.text, /footer|header/, "a worker's item is its worker's");
   await waitFor(idle("orchestrator"), 15000, "idle");
   assert.equal((await checks("orchestrator")).length, 1);
+
+  // Your next message with that item still open: no check again; a new item gets one, naming only it.
+  const replies = async () => (await messagesOf("orchestrator")).filter((m) => m.role === "assistant").length;
+  const before = await replies();
+  assert.equal((await api("POST", "/api/runs/orchestrator/followup", { text: "And now?" })).ok, true);
+  await waitFor(async () => (await replies()) > before, 15000, "its reply");
+  await waitFor(idle("orchestrator"), 15000, "idle");
+  await ticks(4);
+  await waitFor(idle("orchestrator"), 15000, "idle");
+  assert.equal(await replies(), before + 1, "no check turn");
+  assert.equal((await checks("orchestrator")).length, 1, "the same open item isn't checked twice");
+  cliAs(as, "plan", "add", "Answer the question");
+  assert.equal((await api("POST", "/api/runs/orchestrator/followup", { text: "One more thing" })).ok, true);
+  await waitFor(async () => (await checks("orchestrator")).length === 2, 15000, "a check for the new item");
+  assert.match((await checks("orchestrator"))[1].text, /Still open on your task list:\n4\. \[ \] Answer the question$/m);
+  await waitFor(idle("orchestrator"), 15000, "idle");
 });
 
 test("a long message gets a note to list each ask", () => {

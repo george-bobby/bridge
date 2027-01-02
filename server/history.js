@@ -9,7 +9,8 @@
  *   Devin        ~/.local/share/devin/cli/sessions.db           devin -r <id>
  *
  * Everything here is read-only: the files belong to the agents. Cursor and
- * Devin keep SQLite databases, opened read-only with node:sqlite.
+ * Devin keep SQLite databases, opened read-only with node:sqlite. The one
+ * write is a Cursor chat's stored mode, out of plan mode (`cursorLeavePlan`).
  * BRIDGE_HISTORY_HOME points every path at a scratch home in tests.
  */
 
@@ -547,6 +548,40 @@ function cursorMeta(db) {
   }
 }
 
+/**
+ * Cursor resumes a chat in the mode its meta row keeps, which the turn that
+ * started it set: a chat started with `--mode plan` is in plan mode again at
+ * every later turn, whatever a turn switched to, so it plans and stops on
+ * each message (`--mode` has plan and ask, nothing to switch back with). A
+ * turn outside plan mode sets it back to agent first (jobs.launchAgent).
+ * True when it changed.
+ */
+function cursorLeavePlan(id) {
+  const m = sqliteModule();
+  if (!m || !id) return false;
+  const db = ls(cursorDir()).map((h) => path.join(cursorDir(), h.name, id, "store.db")).find((f) => stat(f));
+  if (!db) return false;
+  let conn;
+  try {
+    conn = new m.DatabaseSync(db);
+    conn.exec("PRAGMA busy_timeout = 1000");
+    const row = conn.prepare("select value from meta where key = '0'").get();
+    const v = row ? String(row.value) : "";
+    const hex = /^[0-9a-f]+$/i.test(v);
+    const meta = JSON.parse(hex ? Buffer.from(v, "hex").toString("utf8") : v);
+    if (meta.mode !== "plan") return false;
+    const text = JSON.stringify({ ...meta, mode: "agent" });
+    conn.prepare("update meta set value = ? where key = '0'").run(hex ? Buffer.from(text).toString("hex") : text);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    try {
+      if (conn) conn.close();
+    } catch {}
+  }
+}
+
 /** Message blob ids, in order: field 1 of the root blob, 32 bytes each. */
 function cursorOrder(root) {
   const ids = [];
@@ -814,4 +849,4 @@ if (!isMainThread && workerData && workerData.fn) {
   }
 }
 
-module.exports = { list, read, listAsync, readAsync, known, tidy, AGENTS, cleanPrompt, isNoise, readPrompt, devinActivity };
+module.exports = { list, read, listAsync, readAsync, known, tidy, AGENTS, cleanPrompt, isNoise, readPrompt, devinActivity, cursorLeavePlan };

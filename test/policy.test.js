@@ -604,6 +604,7 @@ test("Bridge's own state: a session writes only its report, artifacts and memory
   assert.equal(v("Write", path.join(data, "runs/plans/1790000000.000100.md")), "deny", "no other file in Bridge's state is a session's");
   // A shell writes the same files: a redirect's target and tee's, judged as a Write is.
   const b = (cmd) => (check("Bash", { command: cmd }, o) || { decision: "pass" }).decision;
+  const spawn = `${path.join(__dirname, "..", "bin", "bridge")} spawn --repo /tmp/r --title "t" --brief - <<'BRIDGE_BRIEF'`;
   for (const cmd of [`echo '{}' > ${data}/config.json`, `echo x>${data}/config.json`, `echo x >>${data}/rules.md`, `cat /tmp/x 2> ${data}/projects.json`, `echo x | tee ${data}/tasks/t-2/report.md`, `cd ${data} && echo x > config.json`]) {
     assert.equal(b(cmd), "deny", cmd);
   }
@@ -617,7 +618,17 @@ test("Bridge's own state: a session writes only its report, artifacts and memory
     `cd ${data} && node - <<'EOF'\nconst mid = all[all.length>>1];\nif (e.at>x.ts) console.log(mid)\nEOF`,
     `cd ${data} && python3 <<EOF\nprint(1 if a>b else 2)\nEOF`,
     `cd ${data} && cat <<-EOF\n\ta > b\n\tEOF`,
+    // The orchestrator's brief, on stdin (prompts/orchestrator.md): text, whatever it quotes.
+    `${spawn}\nRun \`echo x > ${data}/config.json\` to reproduce.\nBRIDGE_BRIEF`,
+    `${spawn}\ncat .env\npkill -f node\necho x > ${data}/config.json\n  BRIDGE_BRIEF\nBRIDGE_BRIEF`,
   ]) assert.equal(b(cmd), "pass", cmd);
+  // Only a quoted body going to bin/bridge alone: what follows it, or a body a shell could run or expand, is still checked.
+  for (const cmd of [
+    `${spawn}\nGoal\nBRIDGE_BRIEF\npkill -f node`,
+    `${spawn.replace("'BRIDGE_BRIEF'", "BRIDGE_BRIEF")}\n$(pkill -f node)\nBRIDGE_BRIEF`,
+    `${spawn} | bash\npkill -f node\nBRIDGE_BRIEF`,
+    `/tmp/bridge spawn --brief - <<'BRIDGE_BRIEF'\npkill -f node\nBRIDGE_BRIEF`,
+  ]) assert.equal(b(cmd), "deny", cmd);
   for (const cmd of [`echo x > ${data}/tasks/t-1/report.md`, `echo x > ${data}/tasks/t-1/artifacts/flow.mmd`, `echo x > /tmp/config.json`, `git log --format='%h > %s' > /tmp/out`, `echo "a -> b" > /tmp/out`, `node server 2>&1 | tee /tmp/log`]) {
     assert.equal(b(cmd), "pass", cmd);
   }
