@@ -482,16 +482,19 @@ function sessionWorkdir(run) {
  * "open in terminal" more dangerous than it reads. Model, effort, fast mode,
  * context window and the role's MCP servers do carry over — those are what
  * the chat is, rather than what it is allowed to do. The other agents resume
- * their own session as it is.
+ * their own session as it is. Every one runs as its project's GitHub account,
+ * as its jobs do.
  */
 function terminalCommand(run, config) {
   const opts = store.jobOpts(config, run);
   const agent = opts.agent || "claude";
+  const project = projects.get(projectOf(run));
+  const as = accounts.shellEnv(project && project.github, shellQuote);
   if (agent !== "claude") {
     const workdir = resolveWorkdir(run);
     const id = (run.agentSessions || {})[agent] || "";
     const argv = { codex: ["codex", ...(id ? ["resume", id] : [])], cursor: ["cursor-agent", ...(id ? ["--resume", id] : [])], devin: ["devin", "-c"] }[agent];
-    return { workdir, resumed: !!id || agent === "devin", command: `cd ${shellQuote(workdir)} && ${argv.map(shellQuote).join(" ")}` };
+    return { workdir, resumed: !!id || agent === "devin", command: `cd ${shellQuote(workdir)} && ${as ? `${as} ` : ""}${argv.map(shellQuote).join(" ")}` };
   }
   const tuned = claudeTune(opts);
   const workdir = sessionWorkdir(run);
@@ -504,7 +507,7 @@ function terminalCommand(run, config) {
   if (sid) argv.push("--resume", sid);
 
   // What the guard tells this task's own report from the rest of the data folder by.
-  const vars = `BRIDGE_TASK_ID=${shellQuote(run.runId)} BRIDGE_DATA_DIR=${shellQuote(env.dataDir)}`;
+  const vars = `BRIDGE_TASK_ID=${shellQuote(run.runId)} BRIDGE_DATA_DIR=${shellQuote(env.dataDir)}${as ? ` ${as}` : ""}`;
   return {
     workdir,
     resumed: !!sid,
