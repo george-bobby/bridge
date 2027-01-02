@@ -188,7 +188,8 @@ async function spawnTask({ repo, title, brief, branch, unique = false, base = ""
         const repinned = pinWorker({ ...r, opts: { ...current, workdir: made.worktree } }, { text, mode, model });
         r.opts = { ...current, ...repinned.opts, workdir: made.worktree };
         const modeRun = { ...r, opts: { ...r.opts } };
-        delete modeRun.opts.permissionMode;
+        if (own.permissionMode) modeRun.opts.permissionMode = own.permissionMode;
+        else delete modeRun.opts.permissionMode;
         const pickedMode = named ? store.jobOpts(store.readConfig(), { ...r, opts: { ...r.opts, permissionMode: named } }).permissionMode : current.permissionMode === chosen ? jobs.startMode(modeRun, store.readConfig()) : current.permissionMode;
         if (pickedMode) r.opts.permissionMode = pickedMode;
         if (repinned.adaptive) store.appendMessage(r, { role: "event", phase: "agent", text: adaptive.event(repinned.adaptive) });

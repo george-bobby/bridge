@@ -170,7 +170,8 @@ function permissionRule(mode, on = false, agent = "claude") {
     return `You are in PLAN MODE: read and investigate, but change nothing (no edits, nothing with effects) until a plan is approved. Present a concrete plan (ExitPlanMode where you have it, else your final message). ${on ? "Relay is on, so Bridge approves it" : `${env.slackUserName} approves or rejects it at the dashboard`}: once approved you build it straight away, so write the plan as something you are about to do.`;
   }
   if (on || agent === "cursor") return "";
-  if (mode === "dontAsk" || mode === "ask") return "You are in a READ-ONLY MODE: what your mode doesn't already allow is refused, not asked about; answer and investigate without changing anything.";
+  if (mode === "dontAsk") return "You are in DON'T ASK MODE: only what your mode pre-approves runs; anything else is refused, not asked about.";
+  if (mode === "ask") return "You are in a READ-ONLY MODE: what your mode doesn't already allow is refused, not asked about; answer and investigate without changing anything.";
   if (rung === "reads") return `You are in MANUAL MODE: whatever your mode doesn't already allow is put to ${env.slackUserName} at the dashboard before it runs. Expect to wait between steps; a denial's message usually says what to do instead.`;
   if (rung === "edits") return `You are in EDIT MODE: file edits are pre-approved; whatever else your mode doesn't already allow is put to ${env.slackUserName} at the dashboard before it runs.`;
   if (rung === "auto") return `You are in AUTO MODE: your agent's safety check runs routine calls unasked; what it holds is refused (its reason says what to do instead) or put to ${env.slackUserName} at the dashboard.`;
@@ -540,6 +541,7 @@ module.exports = {
   BRIDGE,
   WORKTREES,
   policyVerdict,
+  permissionRule,
   covered,
   workingMode,
   startMode,

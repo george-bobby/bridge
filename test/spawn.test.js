@@ -193,6 +193,15 @@ test("a Slack or Linear link start answers before the slow part; one that fails 
   assert.equal(meta(lin.runId).title, "WEB-801 Slow export");
   assert.ok(fs.existsSync(meta(lin.runId).worktree));
   assert.deepEqual([(await run(lin.runId)).opts.agent, (await run(lin.runId)).opts.agentModel, (await run(lin.runId)).opts.effort], ["devin", "glm-5.2", "high"], "a choice made while setup loads wins over delayed adaptation");
+  // Plan picked, relay on: delayed adaptation keeps it, never relay's working mode.
+  await api("POST", `/api/projects/${ps}`, { relay: true });
+  const planned = await api("POST", "/api/runs", { text: "https://linear.app/acme/issue/WEB-803/plan-first stub:report=ready-for-review", project: ps, wait: false, opts: { permissionMode: "plan" } });
+  assert.equal(planned.ok, true, planned.error);
+  const opening = await waitFor(async () => stubLines(planned.runId).find((l) => l.rpc === "turn/start"), 20000, "the planned worker's first turn");
+  assert.equal((opening.params.collaborationMode || {}).mode, "plan", "its first turn plans");
+  await waitFor(async () => stubLines(planned.runId).filter((l) => l.rpc === "turn/start").length >= 2, 20000, "relay approves the plan and it builds");
+  await waitFor(idle(planned.runId), 20000, "built");
+  await api("POST", `/api/projects/${ps}`, { relay: false });
 
   // Slack: the thread's chat at once, your words in it; pasting it again while it sets up opens the same chat.
   const thread = "https://acme.slack.com/archives/C0SLOW001/p1798100000000100";

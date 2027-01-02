@@ -141,6 +141,12 @@ function defaultMode(config, agent = "claude") {
   return modes.native(agent, picked || "") || modes.native(agent, "full");
 }
 
+/** A chat's settled `opts` once an adaptive pick or failover moved its agent: the chat's own mode on its rung, else your default for that agent. */
+function modeAfter(config, run, opts) {
+  const agent = opts.agent || "claude";
+  return ((run && run.opts) || {}).permissionMode ? modes.native(agent, opts.permissionMode) : defaultMode(config, agent);
+}
+
 /** Settings' default mode per agent (`followup.modes`): only an agent's own mode ids. */
 function sanitizeModes(m) {
   const out = {};
@@ -1017,6 +1023,7 @@ module.exports = {
   sanitizeJobOpts,
   jobOpts,
   defaultMode,
+  modeAfter,
   readConfig,
   writeConfig,
   summariseUsage,

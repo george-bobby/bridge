@@ -467,6 +467,22 @@ test("a Cursor chat moved off Run Everything stops running everything: its store
   assert.equal(argvOf(t.taskId).length, 2, "Cursor never ran");
 });
 
+test("approving a Cursor plan whose turn can't start leaves the plan waiting", async () => {
+  const t = await spawnTask("cursor plan unset", "stub:cursorask=plan", { opts: { agent: "cursor", permissionMode: "allowlist" } });
+  const runOf = async () => (await api("GET", `/api/runs/${t.taskId}`)).run;
+  const p = await waitFor(async () => (await runOf()).pendingAsk, 15000, "the plan waits");
+  await waitFor(idle(t.taskId), 10000, "turn over");
+  cursorStore(`cu-${stubLines(t.taskId).find((l) => l.argv).pid}`, "default");
+  const db = new DatabaseSync(path.join(HISTORY, ".cursor", "chats", "0123456789abcdef0123456789abcdef", `cu-${stubLines(t.taskId).find((l) => l.argv).pid}`, "store.db"));
+  db.prepare("update meta set value = 'not json' where key = '0'").run();
+  db.close();
+  const res = await api("POST", `/api/runs/${t.taskId}/answer`, { askId: p.id, behavior: "allow" });
+  assert.equal(res.ok, false);
+  assert.match(res.error, /couldn't set this Cursor chat's stored mode to Agent \(allowlist\)/);
+  assert.equal((await runOf()).pendingAsk.id, p.id, "still waiting on you");
+  assert.equal(argvOf(t.taskId).length, 1, "no turn started");
+});
+
 test("a Cursor turn that ends on its plan waits on it in any mode, Bypass too; one that builds after it doesn't; relay approves it, tagged, and the next turn builds", async (t0) => {
   const runOf = async (id) => (await api("GET", `/api/runs/${id}`)).run;
   const replies = async (id) => (await runOf(id)).messages.filter((m) => m.role === "assistant");

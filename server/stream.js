@@ -1006,10 +1006,11 @@ function wire(child, runId, msgId, kind, gate = null) {
   if (owner) {
     owner.idle = () => keptOpen && !inTurn && !owner.stopped && !child.stdin.writableEnded;
     const turnOpts = (run, config, text) => {
-      let opts = store.jobOpts(config || store.readConfig(), run);
+      const cfg = config || store.readConfig();
+      let opts = store.jobOpts(cfg, run);
       const choice = owner.role === "orchestrator" ? adaptive.choose(run, text, { permissionMode: opts.permissionMode, fallback: opts }) : null;
       if (choice) opts = { ...opts, ...adaptive.opts(choice) };
-      return { opts, choice };
+      return { opts: { ...opts, permissionMode: store.modeAfter(cfg, run, opts) }, choice };
     };
     /** Idle, and the chat still runs as this process started: another agent, mode, model, effort, speed or window needs a new one. */
     owner.canTake = (config, text = "") => {

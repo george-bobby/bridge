@@ -56,6 +56,18 @@ test("an approved plan builds in your default for the agent; on a Plan default, 
   assert.equal(built("cursor", { followup: { modes: { cursor: "auto-review" } } }), "auto-review");
 });
 
+test("once an adaptive pick moves the agent, a chat's own mode keeps its rung and one that never picked takes your default for the new agent", () => {
+  const config = { followup: { modes: { cursor: "allowlist" } } };
+  assert.equal(store.modeAfter(config, { opts: {} }, { agent: "cursor", permissionMode: "bypassPermissions" }), "allowlist", "the default carried from the first agent isn't the chat's");
+  assert.equal(store.modeAfter(config, { opts: {} }, { agent: "codex", permissionMode: "bypassPermissions" }), "full-access");
+  assert.equal(store.modeAfter(config, { opts: { permissionMode: "acceptEdits" } }, { agent: "cursor", permissionMode: "acceptEdits" }), "allowlist");
+});
+
+test("Don't ask says only pre-approved tools run, not that nothing may change", () => {
+  assert.match(session.permissionRule("dontAsk"), /DON'T ASK MODE: only what your mode pre-approves runs/);
+  assert.doesNotMatch(session.permissionRule("dontAsk"), /without changing anything/);
+});
+
 test("Settings keeps a default per agent, only that agent's own ids", () => {
   store.writeConfig({ followup: { modes: { cursor: "auto-review", codex: "bypassPermissions", nobody: "plan" } } });
   assert.deepEqual(store.readConfig().followup.modes, { cursor: "auto-review" });
