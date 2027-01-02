@@ -182,8 +182,11 @@ test("an orchestrator writes only in its own project: every bin/bridge write ref
     ["/api/inbox/ask", { question: "far ask" }],
     ["/api/inbox/todo", { text: "far todo" }],
   ];
-  // A worker's alone: no orchestrator writes it, in its own project or another's (test/artifacts.test.js).
-  const never = [[`/api/runs/${t.taskId}/artifact`, { path: html }]];
+  // A worker's alone: no orchestrator writes it, in its own project or another's (test/artifacts.test.js, test/messages.test.js).
+  const never = [
+    [`/api/runs/${t.taskId}/artifact`, { path: html }, /orchestrators don't make artifacts/],
+    ["/api/tell", { text: "far tell" }, /bridge tell is a worker's/],
+  ];
   process.env.BRIDGE_DATA_DIR = DATA;
   const { BRIDGE_WRITES, ORCHESTRATOR_WRITES } = require("../server/policy");
   for (const re of [...BRIDGE_WRITES, ...ORCHESTRATOR_WRITES]) {
@@ -195,11 +198,11 @@ test("an orchestrator writes only in its own project: every bin/bridge write ref
     assert.equal(r.status, 403, `${p}: ${r.error}`);
     assert.match(r.error, /only an orchestrator/, p);
   }
-  for (const [p, body] of never) {
+  for (const [p, body, why] of never) {
     for (const by of [far, mine, wide]) {
-      const r = await api("POST", p, { ...body, by });
+      const r = await api("POST", p, { ...body, by, from: by });
       assert.equal(r.status, 403, `${p}: ${r.error}`);
-      assert.match(r.error, /orchestrators don't make artifacts/, p);
+      assert.match(r.error, why, p);
     }
   }
 
@@ -292,9 +295,9 @@ test("a session can't pass as the app: a Codex worker's writes to app-only route
   const dirty = await spawnTask("caller dirty", "x", { start: false });
   fs.writeFileSync(path.join(dirty.worktree, "wip.txt"), "unsaved\n");
   const attributed = [`stub:post=/api/decisions/${ask.id} {"action":"answer","answer":"yes"}`, `stub:post=/api/tasks/${dirty.taskId}/cleanup {"force":true}`];
-  const brief = [...appOnly.map(([p, b]) => `stub:post=${p} ${JSON.stringify(b)}`), ...attributed, `stub:post=/api/runs/${mine.taskId}/title {"title":"from a worker"}`, `stub:post=/api/todos/done ${JSON.stringify({ key: todo.key })}`, `stub:post=/api/tasks/${mine.taskId}/plan {"op":"set","args":["from codex"]}`, "stub:report=ready-for-review"].join("\n");
+  const brief = [...appOnly.map(([p, b]) => `stub:post=${p} ${JSON.stringify(b)}`), ...attributed, `stub:post=/api/runs/${mine.taskId}/title {"title":"from a worker"}`, `stub:post=/api/todos/done ${JSON.stringify({ key: todo.key })}`, `stub:post=/api/tasks/${mine.taskId}/plan {"op":"set","args":["from codex"]}`, `stub:post=/api/tell {"text":"from codex","from":"${mine.taskId}"}`, "stub:report=ready-for-review"].join("\n");
   const w = await spawnTask("codex caller", brief, { opts: { agent: "codex" } });
-  await waitFor(statusIs(w.taskId, "ready-for-review"), 20000, "codex worker's report");
+  await waitFor(statusIs(w.taskId, "ready-for-review"), 30000, "codex worker's report");
   await waitFor(idle(w.taskId), 10000, "codex worker idle");
   const got = said(w.taskId);
   for (const [p] of appOnly) assert.match(got[p] || "", /^403 .*is the app's: a session writes only through bin\/bridge/, p);
@@ -306,6 +309,10 @@ test("a session can't pass as the app: a Codex worker's writes to app-only route
   assert.ok(fs.existsSync(dirty.worktree));
   assert.equal((await api("GET", "/api/inbox")).decisions.find((x) => x.id === ask.id).state, "open");
   assert.match(got[`/api/tasks/${mine.taskId}/plan`], /^200 /, "bin/bridge's routes still work");
+  // A worker messages its orchestrator as itself, whatever worker it names.
+  assert.match(got["/api/tell"], /^200 /);
+  const told = fs.readFileSync(path.join(DATA, "tasks", "events.log"), "utf8").trim().split("\n").map(JSON.parse).filter((e) => e.name === "told");
+  assert.deepEqual(told.map((e) => [e.taskId, e.text]), [[w.taskId, "from codex"]]);
   // Nothing it asked for happened; the app still can.
   const state = await api("GET", "/api/state");
   assert.equal(state.config.harness.mcpWaitSec, 30);
@@ -320,13 +327,15 @@ test("a session can't pass as the app: a Codex worker's writes to app-only route
       `stub:post=/api/runs/${far.taskId}/followup {"text":"forged","by":"orchestrator"}`,
       `stub:post=/api/tasks {"repo":${JSON.stringify(other)},"title":"x","brief":"x","start":false}`,
       `stub:post=/api/runs/${mine.taskId}/title {"title":"Renamed in a turn"}`,
+      `stub:post=/api/tell {"text":"as a worker","from":"${mine.taskId}"}`,
     ].join("\n"),
   });
-  await waitFor(async () => Object.keys(said(orch)).length === 4, 15000, "the orchestrator's writes");
+  await waitFor(async () => Object.keys(said(orch)).length === 5, 15000, "the orchestrator's writes");
   await waitFor(idle(orch), 10000, "orchestrator idle");
   const o = said(orch);
   for (const p of [`/api/runs/${far.taskId}/title`, `/api/runs/${far.taskId}/followup`, "/api/tasks"]) assert.match(o[p], /^403 .*outside this orchestrator's/, p);
   assert.match(o[`/api/runs/${mine.taskId}/title`], /^200 /);
+  assert.match(o["/api/tell"], /^403 .*bridge tell is a worker's/, "an orchestrator's call is its own, whatever worker it names");
   assert.equal(await title(far.taskId), "far chat");
   assert.equal(await title(mine.taskId), "Renamed in a turn");
   assert.equal(await tasksIn(other), 1, "only the chat the app made");

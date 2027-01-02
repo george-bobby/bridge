@@ -1013,7 +1013,19 @@ struct HarnessMessage: View {
     var part: JSON? = nil
     @StateObject private var open = Box(false)
     var raw: String { (part ?? m)["text"].string }
-    var text: String { raw.replacingOccurrences(of: #"^\[harness\]\s*"#, with: "", options: .regularExpression) }
+    /// A worker's report or `bridge tell` (server `from`): under its name, its header line dropped.
+    var worker: String { (part ?? m)["from"].string }
+    var headLine: String { worker.isEmpty ? "" : raw.components(separatedBy: "\n").first ?? "" }
+    var text: String {
+        let body = headLine.isEmpty ? raw : String(raw.dropFirst(headLine.count)).trimmingCharacters(in: .newlines)
+        return body.replacingOccurrences(of: #"^\[harness\]\s*"#, with: "", options: .regularExpression)
+    }
+    /// What the worker sent: its outcome ("Report", "Stuck") or a message.
+    var workerDetail: String {
+        guard let r = headLine.range(of: #"(?<=OUTCOME )\S+"#, options: .regularExpression) else { return "Message" }
+        return headLine[r].replacingOccurrences(of: "-", with: " ").capitalizedFirst
+    }
+    var workerTitle: String { headLine.range(of: #"(?<=")[^"]*(?="\]?$)"#, options: .regularExpression).map { String(headLine[$0]) } ?? worker }
     var fromOrchestrator: Bool { part?["by"].nonEmpty != nil }
     /// What relay settled for the session (an answer, an approved plan) reads as relay's.
     var relay: Bool { raw.hasPrefix("[harness] Relay is on") }
@@ -1022,9 +1034,14 @@ struct HarnessMessage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6.z) {
             if folds {
-                Button { withAnimation(M.snappy) { open.v.toggle() } } label: { head }.buttonStyle(.plain)
+                // A worker's name opens its chat, so it stays out of the fold's button.
+                HStack(spacing: 6.z) {
+                    if !worker.isEmpty { sender }
+                    Button { withAnimation(M.snappy) { open.v.toggle() } } label: { head(sender: worker.isEmpty) }.buttonStyle(.plain)
+                }
+                .foregroundStyle(T.text3)
             } else {
-                head
+                head(sender: true)
             }
             if !folds || open.v {
                 MarkdownText(text: text, size: 12.5, color: NT.text2).transition(.opacity)
@@ -1036,10 +1053,9 @@ struct HarnessMessage: View {
         .padding(.leading, 38.z)
     }
 
-    var head: some View {
+    func head(sender shown: Bool) -> some View {
         HStack(spacing: 6.z) {
-            Image(systemName: fromOrchestrator ? "point.3.connected.trianglepath.dotted" : relay ? "arrow.triangle.swap" : "arrow.triangle.turn.up.right.diamond").font(T.ui(10.5))
-            Text(fromOrchestrator ? "Orchestrator" : relay ? "Relay" : "Bridge").font(T.ui(11.5, .medium)).fixedSize()
+            if shown { sender }
             if folds {
                 Text(inline(summary)).font(T.ui(11.5)).lineLimit(1).truncationMode(.tail)
                 Image(systemName: "chevron.right").font(T.ui(8, .bold)).rotationEffect(.degrees(open.v ? 90 : 0))
@@ -1049,6 +1065,30 @@ struct HarnessMessage: View {
         }
         .foregroundStyle(T.text3)
         .contentShape(Rectangle())
+    }
+
+    @ViewBuilder var sender: some View {
+        if worker.isEmpty {
+            Image(systemName: fromOrchestrator ? "point.3.connected.trianglepath.dotted" : relay ? "arrow.triangle.swap" : "arrow.triangle.turn.up.right.diamond").font(T.ui(10.5))
+            Text(fromOrchestrator ? "Orchestrator" : relay ? "Relay" : "Bridge").font(T.ui(11.5, .medium)).fixedSize()
+        } else {
+            WorkerName(id: worker, title: workerTitle).layoutPriority(1)
+            Text(workerDetail).font(T.ui(11.5)).fixedSize()
+        }
+    }
+}
+
+/// The worker a message in the orchestrator's chat came from: its status icon and title, which opens its chat.
+struct WorkerName: View {
+    @Environment(AppModel.self) var model
+    let id: String
+    let title: String
+    var body: some View {
+        let s = model.sessions.first { $0.id == id }
+        HStack(spacing: 5.z) {
+            if let s { SessionIcon(session: s, size: 11) }
+            LinkButton(s?.title ?? title) { model.open(id) }.lineLimit(1).help("Open session")
+        }
     }
 }
 

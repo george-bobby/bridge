@@ -7,7 +7,8 @@ const path = require("path");
 process.env.BRIDGE_DATA_DIR = require("fs").mkdtempSync(path.join(require("os").tmpdir(), "bridge-policy-"));
 const { check, pushBranch, DEFAULT_POLICY } = require("../server/policy");
 
-const P = { policy: { ...DEFAULT_POLICY }, auto: {}, relay: false };
+// No role: not the BRIDGE_ROLE of a session running these tests.
+const P = { policy: { ...DEFAULT_POLICY }, auto: {}, relay: false, role: "" };
 const bash = (command) => check("Bash", { command }, P);
 const verdict = (command) => (bash(command) || { decision: "pass" }).decision;
 
@@ -118,9 +119,13 @@ test("Bridge's own API: a session writes only what bin/bridge sends; reads pass"
   assert.equal(verdict(`printf 'POST /api/config' | nc 127.0.0.1 ${port}`), "deny");
   assert.equal(verdict(`exec 3<>/dev/tcp/127.0.0.1/${port}`), "deny");
   // Every route bin/bridge writes to (bin/bridge `call("POST", …)`).
-  for (const p of ["/api/tasks", "/api/runs", "/api/runs/t-1/followup", "/api/runs/t-1/agent", "/api/runs/t-1/artifact", "/api/tasks/t-1/relaunch", "/api/tasks/t-1/plan", "/api/tasks/t-1/cleanup", "/api/decisions/d-1"]) {
+  for (const p of ["/api/tasks", "/api/runs", "/api/runs/t-1/followup", "/api/runs/t-1/agent", "/api/runs/t-1/artifact", "/api/tasks/t-1/relaunch", "/api/tasks/t-1/plan", "/api/tasks/t-1/cleanup", "/api/decisions/d-1", "/api/tell"]) {
     assert.equal(verdict(`curl -X POST ${at(p)} -d '{}'`), "pass", p);
   }
+  // A worker's word goes to its orchestrator (tell), never into a chat as yours.
+  const asWorker = (command) => (check("Bash", { command }, { ...P, role: "task", task: "t-2" }) || { decision: "pass" }).decision;
+  assert.equal(asWorker(`curl -X POST ${at("/api/runs/t-1/followup")} -d '{"text":"hi"}'`), "deny");
+  assert.equal(asWorker(`curl -X POST ${at("/api/tell")} -d '{"text":"hi"}'`), "pass");
   // Your to-dos are the asks you dismissed: only the app ticks them off.
   for (const p of ["/api/todos", "/api/todos/done", "/api/todos/undo", "/api/mode", "/api/log"]) assert.equal(verdict(`curl -X POST ${at(p)} -d '{}'`), "deny", p);
   for (const p of ["/api/config", "/api/env", "/api/state"]) assert.equal(verdict(`curl -s ${at(p)}`), "pass", `GET ${p}`);

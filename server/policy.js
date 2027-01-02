@@ -713,6 +713,7 @@ const BRIDGE_WRITES = [
   /^\/api\/runs$/,
   /^\/api\/runs\/[^/]+\/(followup|agent|artifact)$/,
   /^\/api\/decisions\/[^/]+$/,
+  /^\/api\/tell$/,
 ];
 /** Writes only an orchestrator session makes: `bridge archive|unarchive|stop|rename|move`, `bridge ask|todo` into your Inbox, and `bridge todo --done` ticking one off. */
 const ORCHESTRATOR_WRITES = [/^\/api\/runs\/[^/]+\/(archive|stop|title|status|pin)$/, /^\/api\/inbox\/(ask|todo)$/, /^\/api\/todos\/done$/];
@@ -797,6 +798,7 @@ function mobileTarget(a) {
  */
 function loopWrite(target, what, policy, hard = "") {
   if (target.port === MOBILE) return deny(`${what} writes to Bridge's browser Inbox. Only ${env.slackUserName} answers or sends there; a session's writes go through bin/bridge.`);
+  if (role === "task" && target.bridge && /^\/api\/runs\/[^/]+\/followup$/.test(target.path)) return deny(`${what} would message a chat as ${env.slackUserName}. A worker messages only its orchestrator: bin/bridge tell "<message>".`);
   if (BRIDGE_WRITES.some((re) => re.test(target.path))) return null;
   if (role === "orchestrator" && ORCHESTRATOR_WRITES.some((re) => re.test(target.path))) return null;
   if (target.bridge) {

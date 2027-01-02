@@ -710,7 +710,7 @@ function sessions() {
         {
           ...user("Start a worker on the CSV export bug Jordan filed", 800),
           parts: [
-            { role: "relay", text: `[harness] OUTCOME report · task ${FUNNEL} · "Checkout funnel: where mobile drops off"\n\nstatus: ready-for-review\n\nMobile loses 38% of carts at the shipping step against 12% on desktop: the address form's postcode field rejects spaces. The chart is in the chat.` },
+            { role: "relay", from: FUNNEL, text: `[harness] OUTCOME report · task ${FUNNEL} · "Checkout funnel: where mobile drops off"\n\nstatus: ready-for-review\n\nMobile loses 38% of carts at the shipping step against 12% on desktop: the address form's postcode field rejects spaces. The chart is in the chat.` },
             { role: "user", text: "Start a worker on the CSV export bug Jordan filed" },
           ],
         },

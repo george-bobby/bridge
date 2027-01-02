@@ -337,8 +337,10 @@ function relayOutcome(taskId, name, info) {
   const known = new Set(meta.lastRelayNotes || []);
   const quiet = name === "report" && meta.lastRelayFacts === facts && notes.every((n) => known.has(n)) && !(info.decisions || []).length && !(info.todos || []).length;
   tasks.writeMeta(taskId, { lastRelay: key, lastRelayFacts: facts, lastRelayNotes: notes });
-  if (!quiet) return send(orchestratorFor(taskId), relayText(taskId, name, info), { key: `report:${taskId}`, routine: routine(name, info.parsed) });
-  jobs.ride(orchestratorFor(taskId), relayText(taskId, name, info), `report:${taskId}`);
+  // A report is the worker's own word: its chat's name heads it in the orchestrator's; Bridge's notices (stuck, gone) stay Bridge's.
+  const from = name === "report" ? taskId : "";
+  if (!quiet) return send(orchestratorFor(taskId), relayText(taskId, name, info), { key: `report:${taskId}`, routine: routine(name, info.parsed), from });
+  jobs.ride(orchestratorFor(taskId), relayText(taskId, name, info), `report:${taskId}`, { from });
   tasks.appendEvent({ taskId, name: "relay-quiet", text: "a report with nothing new: no orchestrator turn of its own" });
   return true;
 }
@@ -371,9 +373,9 @@ function relayKey(name, { status, text, parsed }) {
 }
 
 /** A turn in an orchestrator chat from Bridge, queued behind one already running; false when it couldn't go. */
-function send(orch, text, { key = "", routine = false } = {}) {
+function send(orch, text, { key = "", routine = false, from = "" } = {}) {
   try {
-    jobs.startFollowup(orch, text, { config: store.readConfig(), role: "relay", label: "relay", queue: true, key, routine });
+    jobs.startFollowup(orch, text, { config: store.readConfig(), role: "relay", label: "relay", queue: true, key, routine, from });
     return true;
   } catch (e) {
     tasks.appendEvent({ taskId: ORCH, name: "relay-failed", text: e.message });
@@ -1309,12 +1311,15 @@ function unstick(runId, { note = "", by = "" } = {}) {
   const where = worker(tasks.readMeta(runId)) ? ": check the worktree's git status and your report, then continue toward the definition of done" : "";
   const poll = s.kind === "long" ? " If you were waiting on something (CI, a review), don't poll: say where it stands and end the turn." : "";
   stuck.resumed(runId);
-  const out = jobs.interrupt(runId, `[harness] Your last turn was stuck (${s.text}), so ${who} stopped it. Pick up where you left off${where}.${poll}${note ? ` ${note}` : ""}`, { config: store.readConfig(), role: "harness", label: "resume" });
+  const out = jobs.interrupt(runId, `[harness] Your last turn was stuck (${s.text}), so ${who} stopped it. Pick up where you left off${where}.${poll}${note ? ` ${noteOf(note, by)}` : ""}`, { config: store.readConfig(), role: "harness", label: "resume" });
   if (by === "orchestrator" && covered(runId)) log("stopped a stuck turn and resumed it", { taskId: runId, by });
   else tasks.appendEvent({ taskId: runId, name: "resumed", text: `${who} stopped the stuck turn and resumed it` });
   bus.broadcast("inbox", inbox());
   return out;
 }
+
+/** A relaunch's note, said as whose it is: an orchestrator's isn't Bridge's own word. */
+const noteOf = (note, by) => (note && by === "orchestrator" ? `The orchestrator's note: ${note}` : note);
 
 /** Leave a stuck turn running (Dismiss): it isn't listed again until it ends. */
 function dismissStuck(runId, turn = "") {
@@ -1337,9 +1342,10 @@ const workingCount = () => jobs.runningIds().filter((id) => !projects.isOrchestr
  * turn, behind the running one and whatever is already queued. A schedule's
  * run (server/schedules.js) comes here too, with its id.
  */
-async function followup(id, raw, { mode = "", schedule = "", by = "", replace = "", withdraw = "" } = {}) {
+async function followup(id, raw, { mode = "", schedule = "", by = "", replace = "", withdraw = "", promote = "" } = {}) {
   // An orchestrator's correction to what it queued, before it goes: no second turn for the worker.
   if (withdraw || replace) return correct(id, String(withdraw || replace), withdraw ? null : String(raw || "").trim(), by);
+  if (promote) return promoteQueued(id, String(promote), mode, by);
   const text = String(raw || "").trim();
   if (!text) throw new Error("empty follow-up");
   if (text.length > 20000) throw new Error("follow-up too long");
@@ -1376,6 +1382,19 @@ function correct(id, qid, text, by) {
   return text == null ? { withdrawn: qid } : { replaced: qid, queued: true, id: qid };
 }
 
+/** Send a follow-up the orchestrator `by` queued now (`bridge queue <id> steer|now <qid>`): steered into the running turn, or sent next with the turn stopped (`interrupt`). Never one of yours. */
+function promoteQueued(id, qid, mode, by) {
+  if (!by) throw new Error("only an orchestrator sends its own queued follow-up on; the app's queue strip sends any");
+  if (!["steer", "interrupt"].includes(mode)) throw new Error("promote a queued follow-up as steer or interrupt");
+  const item = jobs.queueOf(id).find((m) => m.id === qid && m.by === by);
+  if (!item) throw new Error(`no follow-up ${qid} of yours is queued in ${id}: it has gone out, or was never yours`);
+  const out = mode === "steer" ? jobs.steerItem(id, qid, "", { by }) : jobs.interrupt(id, item.text, { config: store.readConfig(), id: qid });
+  try {
+    tasks.appendEvent({ taskId: id, name: "followup-promoted", text: `${qid} (${mode}): ${oneLine(item.text, 200)}` });
+  } catch {}
+  return { promoted: qid, ...out };
+}
+
 /* -------------------------------------------------------------- relaunch */
 
 /** `tag`: its event's, for Bridge's own retry (rewind.resume). */
@@ -1398,7 +1417,7 @@ async function relaunch(taskId, note = "", { event = true, by = "", tag = null }
   const meta = tasks.readMeta(taskId) || {};
   return jobs.startFollowup(
     taskId,
-    `[harness] You were interrupted (last state: ${meta.status || "unknown"}). Pick up where you left off: check the worktree's git status and your report, then continue toward the definition of done. ${note}`.trim(),
+    `[harness] You were interrupted (last state: ${meta.status || "unknown"}). Pick up where you left off: check the worktree's git status and your report, then continue toward the definition of done. ${noteOf(note, by)}`.trim(),
     { config: store.readConfig(), role: "harness", label: "relaunch" }
   );
 }
@@ -1468,6 +1487,40 @@ function ask({ by, question, why = "", options = [] }) {
   return r;
 }
 
+/**
+ * A worker's message to its project's orchestrator (`bridge tell`): a
+ * blocking question, an overlap, or what you asked it to say. It rides the
+ * orchestrator's next turn, or with `now` wakes it. `from` is the worker the
+ * server traced the call to. Capped per worker over a rolling hour, in meta
+ * `tells`: TELL_MAX messages, TELL_WAKES of them waking it, so a worker and
+ * the orchestrator answering each other run at most two round trips an hour.
+ */
+const TELL_MAX = 4;
+const TELL_WAKES = 2;
+const TELL_CHARS = 1000;
+const HOUR = 3600 * 1000;
+function tell(from, raw, { now = false } = {}) {
+  const id = store.safeId(String(from || "")) || "";
+  const run = id && store.runSummary(id);
+  if (!run || projects.isOrchestrator(id) || !tasks.exists(id)) throw Object.assign(new Error("bridge tell is a worker's, from its own session: an orchestrator messages a worker with followup"), { status: 403 });
+  if (run.archived) throw Object.assign(new Error("an archived chat tells nobody"), { status: 403 });
+  const text = String(raw || "").trim();
+  if (!text) throw new Error("tell needs a message");
+  if (text.length > TELL_CHARS) throw new Error(`a message to the orchestrator is at most ${TELL_CHARS} characters: put the rest in your report`);
+  const at = Date.now();
+  const sent = ((tasks.readMeta(id) || {}).tells || []).filter((t) => t && at - t.at < HOUR);
+  if (sent.length >= TELL_MAX) throw Object.assign(new Error(`you've messaged the orchestrator ${TELL_MAX} times this hour: put the rest in your report (Notes, or Open questions)`), { status: 429 });
+  const wake = !!now && sent.filter((t) => t.wake).length < TELL_WAKES;
+  const orch = orchestratorFor(id);
+  const said = `[from worker ${id} · "${titleOf(id)}"]\n${text}`;
+  if (wake) {
+    if (!send(orch, said, { from: id })) throw new Error("the orchestrator couldn't take it: nothing was sent");
+  } else jobs.ride(orch, said, `tell:${id}:${at}`, { from: id });
+  tasks.writeMeta(id, { tells: [...sent, { at, ...(wake ? { wake: true } : {}) }] });
+  tasks.appendEvent({ taskId: id, name: "told", text: oneLine(text, 200) });
+  return { woke: wake, capped: !!now && !wake, left: TELL_MAX - sent.length - 1 };
+}
+
 /** Something only you can do, from the orchestrator (`bridge todo`): a to-do under its chat, until you tick it off. */
 function todo({ by, text }) {
   const taskId = orchestratorOf(by);
@@ -1481,6 +1534,9 @@ function todo({ by, text }) {
   }
   return r;
 }
+
+/** Who approved an action request, as the worker is told: under relay the orchestrator's approval is its own. */
+const approver = (by, relayed) => (relayed && by === "orchestrator" ? "The orchestrator" : env.slackUserName);
 
 async function settle(d, { answer, action, by }) {
   const id = d.id;
@@ -1497,7 +1553,7 @@ async function settle(d, { answer, action, by }) {
   const msg = d.from
     ? `[harness] ${env.slackUserName} answered in the Inbox:\n"""\n${d.text}\n"""\nAnswer, in ${env.slackUserName}'s words: ${answer}`
     : d.kind === "action"
-      ? `[harness] ${env.slackUserName} approved your action request:\n"""\n${d.text}\n"""\n${answer ? `${env.slackUserName} adds: ${answer}\n` : ""}Make exactly this write now, then update your report.`
+      ? `[harness] ${approver(by, relayed)} approved your action request:\n"""\n${d.text}\n"""\n${answer ? `${approver(by, relayed)} adds: ${answer}\n` : ""}Make exactly this write now, then update your report.`
       : relayed
         ? `[harness] Relay is on, so ${by === "auto" ? "Bridge took the recommended option for" : "the orchestrator answered"} your open question:\n"""\n${d.text}\n"""\nAnswer: ${answer}\n\nContinue, then update your report.`
         : `[harness] ${env.slackUserName} answered your open question:\n"""\n${d.text}\n"""\nAnswer, in ${env.slackUserName}'s words: ${answer}\n\nContinue, then update your report.`;
@@ -1952,6 +2008,7 @@ module.exports = {
   untick,
   ask,
   todo,
+  tell,
   bulk,
   cleanup,
   archive,

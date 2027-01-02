@@ -634,7 +634,7 @@ function settleInterrupted() {
         delete st.streaming;
         if (st.kind === "steer" && st.state === "sent") {
           st.state = "unread";
-          lost.steers.push(String(st.text || ""));
+          lost.steers.push({ text: String(st.text || ""), by: st.by || "" });
         }
       }
     }
@@ -856,9 +856,9 @@ function newMessageId() {
  *  them apart, in order (`parts`, each its role and who sent it), for the app
  *  to show each for what it is; its `text` is what you said in it (else its
  *  lead part), which search, previews and briefings read. */
-function promptMessage({ role, text, parts = null, schedule = "", by = "" }) {
+function promptMessage({ role, text, parts = null, schedule = "", by = "", from = "" }) {
   const sched = schedule ? { schedule } : {};
-  if (!parts || parts.length < 2) return { role, text, ...sched, ...(by ? { by } : {}) };
+  if (!parts || parts.length < 2) return { role, text, ...sched, ...(by ? { by } : {}), ...(from ? { from } : {}) };
   const mine = parts.filter((p) => p.role === "user" && !p.by);
   return { role, text: (mine.length ? mine : [parts.find((p) => p.role === role) || parts[0]]).map((p) => p.text).join("\n\n"), parts, ...sched };
 }

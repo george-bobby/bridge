@@ -282,8 +282,8 @@ async function turn(said) {
     out({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 42000, post_tokens: 6000 } });
     return done("", { num_turns: 0 });
   }
-  if (/^\[harness\] (\S+ answered|\S+ approved|Relay is on, so|You were interrupted|Your last turn was stuck|Bridge's server restarted)/.test(prompt)) {
-    if (/^\[harness\] \S+ approved/.test(prompt) && /stub:approve\b/.test(prompt)) await ask(true);
+  if (/^\[harness\] (\S+ answered|(The orchestrator|\S+) approved|Relay is on, so|You were interrupted|Your last turn was stuck|Bridge's server restarted)/.test(prompt)) {
+    if (/^\[harness\] (The orchestrator|\S+) approved/.test(prompt) && /stub:approve\b/.test(prompt)) await ask(true);
     // An orchestrator has no report.
     const b = directives(briefText(prompt));
     if (process.env.BRIDGE_REPORT) b.keep && b.report ? writeReport(b.report, b) : writeReport("ready-for-review");
