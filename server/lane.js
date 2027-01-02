@@ -5,8 +5,8 @@
  *
  *   slots    `laneSlots` (Settings, 2 by default) run at once
  *   order    first come, first served; the first in line starts once a slot
- *            is free and the load watch (server/load.js) sees no strain, and
- *            always when nothing holds a slot
+ *            is free and the load watch (server/load.js) sees no strain from
+ *            sessions, and always when nothing holds a slot
  *   entries  each is its bin/bridge process (pid and start time, from ps):
  *            one that has gone, holding a slot or waiting, is dropped at the
  *            next look, so a killed wait or a crashed gate frees its place
@@ -22,6 +22,7 @@ const crypto = require("crypto");
 const { execFile } = require("child_process");
 
 const env = require("./env");
+const load = require("./load");
 const { readJson, writeJson } = require("./text");
 
 const FILE = () => path.join(env.dataDir, "lane.json");
@@ -69,6 +70,9 @@ function decide(s, { slots, strained }, now = Date.now()) {
   return { run, wait };
 }
 
+/** The load watch's strain, with a session among its heavies: holding the lane only helps when sessions cause it. */
+const strained = () => load.on() && load.heavies().length > 0;
+
 const slotsOf = (config) => Math.min(8, Math.max(1, Math.round(Number(((config || {}).harness || {}).laneSlots)) || SLOTS));
 
 // One look at a time: two joins at once must not both take the last slot.
@@ -84,7 +88,7 @@ async function settle(change = (s) => s) {
   const alive = await procs();
   let s = change(read());
   if (alive) s = prune(s, alive);
-  s = decide(s, { slots: slotsOf(require("./store").readConfig()), strained: require("./load").on() });
+  s = decide(s, { slots: slotsOf(require("./store").readConfig()), strained: strained() });
   write(s);
   return s;
 }

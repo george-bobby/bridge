@@ -46,6 +46,28 @@ test("slots: 2 by default, 1 to 8 from Settings", () => {
   assert.equal(lane.slotsOf({ harness: { laneSlots: 0 } }), 2);
 });
 
+test("strain holds the line only while sessions are among the load watch's heavies", async () => {
+  const load = require("../server/load");
+  const { on, heavies } = load;
+  let heavy = [{ runId: "t-heavy", cores: 6, top: "xcodebuild" }];
+  load.on = () => true;
+  load.heavies = () => heavy;
+  const held = [];
+  try {
+    const a = await lane.join("t-a", { pid: process.pid, label: "a" });
+    held.push(a.id);
+    assert.equal(a.state, "run", "an empty lane always takes one");
+    const b = await lane.join("t-b", { pid: process.pid, label: "b" });
+    held.push(b.id);
+    assert.deepEqual([b.state, b.ahead], ["wait", 0]);
+    heavy = [];
+    assert.equal((await lane.poll(b.id)).state, "run", "strain from outside Bridge's sessions doesn't hold it");
+  } finally {
+    Object.assign(load, { on, heavies });
+    for (const id of held) await lane.leave(id);
+  }
+});
+
 // A failed wait must not leave a gate waiting for its go file: the file's run would never end.
 const gates = [];
 test.after(() => gates.filter((p) => p.exitCode == null && p.signalCode == null).forEach((p) => p.kill("SIGTERM")));
