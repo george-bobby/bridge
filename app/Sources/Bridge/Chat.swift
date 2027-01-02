@@ -821,7 +821,7 @@ struct StepView: View, Equatable {
             } else {
                 VStack(alignment: .leading, spacing: 8.z) {
                     if let t = task { TaskCard(task: t, runId: runId) } else { ToolView(step: step, live: live, closed: closedEdits && step["ask"]["state"].string != "pending") }
-                    if !step["ask"].isNull { AskCard(ask: step["ask"], runId: runId) }
+                    if !step["ask"].isNull { AskCard(ask: step["ask"], runId: runId, ok: step["ok"]) }
                 }
             }
         default:
@@ -1100,6 +1100,8 @@ struct AskCard: View {
     @Environment(AppModel.self) var model
     let ask: JSON
     let runId: String
+    /// The call's outcome once it ran (the step's `ok`): a message reads as sent only then.
+    var ok: JSON = .null
     @StateObject private var note = Box("")
     @StateObject private var busy = Box(false)
 
@@ -1112,19 +1114,7 @@ struct AskCard: View {
                 Text(title).font(T.ui(13, .semibold)).foregroundStyle(T.text)
                 Spacer()
             }
-            if !pending {
-                Text(ask["state"].string == "allowed" ? "Allowed\(answerSuffix)" : "Denied\(answerSuffix)").font(T.ui(12.5)).foregroundStyle(T.text2)
-            } else {
-                if !ask["detail"].string.isEmpty {
-                    RichText(plain: ask["detail"].string, font: .monospacedSystemFont(ofSize: 11.5, weight: .regular), color: NT.text)
-                        .padding(10.z).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 6.z).fill(T.panel))
-                }
-                if let why = ask["reason"].nonEmpty ?? ask["blockedPath"].nonEmpty.map({ "Outside the working directory: \($0)" }) {
-                    Text(why).font(T.ui(12)).foregroundStyle(T.text2)
-                }
-                decision(yes: "Allow", no: "Deny", why: "What to do instead (optional)")
-            }
+            if sends { message(pending) } else { call(pending) }
         }
         .padding(14.z)
         .background(RoundedRectangle(cornerRadius: 10.z).fill(pending ? T.orange.opacity(0.06) : T.raised.opacity(0.4)))
@@ -1132,9 +1122,60 @@ struct AskCard: View {
         .disabled(busy.v)
     }
 
+    @ViewBuilder func call(_ pending: Bool) -> some View {
+        if !pending {
+            Text(ask["state"].string == "allowed" ? "Allowed\(answerSuffix)" : "Denied\(answerSuffix)").font(T.ui(12.5)).foregroundStyle(T.text2)
+        } else {
+            if !ask["detail"].string.isEmpty {
+                RichText(plain: ask["detail"].string, font: .monospacedSystemFont(ofSize: 11.5, weight: .regular), color: NT.text)
+                    .padding(10.z).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 6.z).fill(T.panel))
+            }
+            if let why = ask["reason"].nonEmpty ?? ask["blockedPath"].nonEmpty.map({ "Outside the working directory: \($0)" }) {
+                Text(why).font(T.ui(12)).foregroundStyle(T.text2)
+            }
+            decision(yes: "Allow", no: "Deny", why: "What to do instead (optional)")
+        }
+    }
+
+    @ViewBuilder func message(_ pending: Bool) -> some View {
+        if pending {
+            MessageApproval(message: ask["message"], keys: true, note: $note.v) { behavior, text in reply(behavior, text: text) }
+        } else {
+            settledMessage
+        }
+    }
+
     var answerSuffix: String { ask["answer"].nonEmpty.map { ": \($0)" } ?? "" }
 
-    var title: String { "Allow \(ask["display"].nonEmpty ?? ask["tool"].string)?" }
+    /// A message it would send (server/asks.js `message`): read, edited and sent from the card.
+    var sends: Bool { !ask["message"].isNull }
+
+    var title: String { sends ? "Send this message?" : "Allow \(ask["display"].nonEmpty ?? ask["tool"].string)?" }
+
+    func approved(_ edited: Bool) -> String {
+        switch ok {
+        case .bool(true): edited ? "Sent as you edited it" : "Sent"
+        case .bool(false): edited ? "Approved as you edited it, but it didn't send" : "Approved, but it didn't send"
+        default: edited ? "Approved as you edited it" : "Approved"
+        }
+    }
+
+    /// What became of a message: approved (sent once the call succeeded, or
+    /// failed), as it was or as you edited it, or (an agent that can't take
+    /// an edit) handed back to send as you wrote it.
+    @ViewBuilder var settledMessage: some View {
+        let edited = ask["edited"].nonEmpty
+        let allowed = ask["state"].string == "allowed"
+        VStack(alignment: .leading, spacing: 8.z) {
+            Text(allowed ? approved(edited != nil) : edited == nil ? "Denied\(answerSuffix)" : "Handed back to send as you edited it")
+                .font(T.ui(12.5)).foregroundStyle(T.text2)
+            if allowed || edited != nil {
+                MessageTo(message: ask["message"])
+                MessageText(text: edited ?? ask["message"]["text"].string)
+            }
+        }
+    }
 
     func decision(yes: String, no: String, why: String) -> some View {
         HStack(spacing: 8.z) {
@@ -1144,9 +1185,9 @@ struct AskCard: View {
         }
     }
 
-    func reply(_ behavior: String) {
+    func reply(_ behavior: String, text: String? = nil) {
         busy.v = true
-        Task { await model.answer(run: runId, askId: ask["id"].string, behavior: behavior, message: note.v); busy.v = false }
+        Task { await model.answer(run: runId, askId: ask["id"].string, behavior: behavior, message: note.v, text: text); busy.v = false }
     }
 }
 

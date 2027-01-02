@@ -4,7 +4,7 @@ Bridge's Inbox is a simple web page for any browser on your home Wi-Fi, with a m
 
 ## What it does
 
-- **Needs you**: every permission card (Allow, Always allow, Deny), a session's live question with its options, a plan waiting for review (Approve and build, Send back), and the Inbox's asks: a worker's open questions with their options, approvals and stopped workers you can Resume. Remind me tomorrow, Move to To-dos and Dismiss work as in the Inbox.
+- **Needs you**: every permission card (Allow, Always allow, Deny), a message a session wants to send (its text in a box to edit, then Send or Deny), a session's live question with its options, a plan waiting for review (Approve and build, Send back), and the Inbox's asks: a worker's open questions with their options, approvals and stopped workers you can Resume. Remind me tomorrow, Move to To-dos and Dismiss work as in the Inbox.
 - **To-dos**: what sessions left for you to do, and the asks you moved there. Mark one done once it is.
 - **Activity**: what happened across your sessions in the last 3 hours, 8 hours, day or 3 days, newest first, including what relay handled for you.
 - **Memory**: memories agents proposed. Approve one as written, edit it first, or discard it.

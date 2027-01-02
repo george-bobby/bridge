@@ -1165,10 +1165,11 @@ function startTask(runId, { config, note = "" }) {
 /**
  * Answer a pending prompt.
  *
- * `decision` is `{behavior: "allow"|"deny", message?, answers?}` — `answers`
+ * `decision` is `{behavior: "allow"|"deny", message?, answers?, text?}` — `answers`
  * being the AskUserQuestion map of question text to the option you picked,
  * which is folded into the tool's input rather than sent alongside it (that is
- * how the CLI expects the answer: as an amended call, not as a reply).
+ * how the CLI expects the answer: as an amended call, not as a reply); `text`
+ * a message the call would send, as you edited it (asks.message).
  *
  * Deliberately keyed by askId as well as runId. The app can be a few
  * hundred ms behind — a stale window clicking Allow on the question *before* the
@@ -1187,6 +1188,8 @@ function answerAsk(runId, askId, decision) {
             .map(([k, v]) => [String(k).slice(0, 500), String(v).slice(0, 500)])
         )
       : null;
+  // Before the ask is spent: a message past the cap waits for you to shorten it, never goes cut.
+  if (behavior === "allow" && typeof decision.text === "string" && decision.text.length > asks.MESSAGE_MAX) throw new Error(`The message is over ${asks.MESSAGE_MAX.toLocaleString("en-US")} characters: shorten it, or Deny.`);
 
   job.asks.delete(askId);
   job.settle(askId, entry, {
@@ -1194,6 +1197,8 @@ function answerAsk(runId, askId, decision) {
     answers,
     always: behavior === "allow" && decision.always === true,
     message: String((decision && decision.message) || "").slice(0, 2000),
+    // A message it would send, as you edited it (stream.js settle).
+    ...(behavior === "allow" && typeof decision.text === "string" ? { text: decision.text } : {}),
   });
   return { ok: true, behavior };
 }

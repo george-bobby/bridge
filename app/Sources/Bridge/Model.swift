@@ -1408,10 +1408,12 @@ final class AppModel {
         return ok
     }
 
-    func answer(run: String, askId: String, behavior: String, message: String = "", answers: [String: String]? = nil, always: Bool = false) async {
+    /// `text`: a message the call would send, as you edited it (server/asks.js `message`).
+    func answer(run: String, askId: String, behavior: String, message: String = "", answers: [String: String]? = nil, always: Bool = false, text: String? = nil) async {
         var body: [String: Any] = ["askId": askId, "behavior": behavior, "message": message]
         if let answers { body["answers"] = answers }
         if always { body["always"] = true }
+        if let text { body["text"] = text }
         await act { try await API.post("/api/runs/\(API.q(run))/answer", body) }
         await refreshOpen()
     }

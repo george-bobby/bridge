@@ -1285,6 +1285,7 @@ async function handle(req, res) {
           message: body.message,
           answers: body.answers,
           always: body.always,
+          text: body.text,
         });
         sendJson(res, 200, out);
       } catch (e) {

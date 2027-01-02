@@ -10,8 +10,10 @@
  *   mentions   recent messages that mention you, newest first
  *   thread     a thread's messages, with names
  *   reply      post in a thread, as you (only ever on your click)
+ *   recipient  whom a session's post would reach, for its approval card
  *
- * Read when asked (the app's Slack page, a chat made from a link); nothing
+ * Read when asked (the app's Slack page, a chat made from a link, a post's
+ * approval card naming its recipient); nothing
  * reads Slack in the background.
  *
  * The token lives in .env as SLACK_USER_TOKEN, is read by the server only,
@@ -78,6 +80,7 @@ async function status({ refresh = false } = {}) {
   if (refresh) {
     users.clear();
     channels.clear();
+    recipients.clear();
   }
   if (!me || refresh || Date.now() - meAt > 10 * 60_000) {
     const a = await call("auth.test");
@@ -94,6 +97,20 @@ async function user(id) {
 
 async function channel(id) {
   return named(channels, id, () => call("conversations.info", { channel: id }).then((c) => (c.channel.is_im ? "Direct message" : `#${c.channel.name}`)), "");
+}
+
+const recipients = new Map();
+
+/** Whom a post to `id` (a channel, DM or user id) reaches: `#name`, `@name` or "a group DM"; "" when Slack can't say. */
+async function recipient(id) {
+  if (!configured() || !/^[CDGUW][A-Z0-9]{4,}$/.test(String(id || ""))) return "";
+  if (/^[UW]/.test(id)) return user(id).then((u) => (u.name === id ? "" : `@${u.name}`));
+  return named(
+    recipients,
+    id,
+    () => call("conversations.info", { channel: id }).then(async ({ channel: c }) => (c.is_im ? `@${(await user(c.user)).name}` : c.is_mpim ? "a group DM" : `#${c.name}`)),
+    "",
+  );
 }
 
 /** `<@U123>` and `<#C123|name>` to readable names, for display. */
@@ -157,4 +174,4 @@ async function describeThread({ channelId, threadTs }) {
   return root ? { who: root.who, channel: t.channel, text: root.text, userId: root.user } : null;
 }
 
-module.exports = { configured, status, mentions, thread, reply, describeThread };
+module.exports = { configured, status, mentions, thread, reply, describeThread, recipient };

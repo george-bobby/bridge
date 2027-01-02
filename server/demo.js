@@ -1299,6 +1299,7 @@ const slack = {
     const t = THREADS[link.threadTs];
     return t ? { who: t.messages[0][0], channel: t.channel, text: t.messages[0][1], userId: "" } : null;
   },
+  recipient: async (id) => ({ C0DEMO: "#eng-bugs", D0JORDAN: "@Jordan Lee", U0JORDAN: "@Jordan Lee" })[id] || "",
 };
 
 function usage() {
@@ -2207,13 +2208,29 @@ function written(id) {
 }
 
 /**
- * Two live allow/deny prompts for the Inbox, in jobs.pendingPermissions'
+ * Three live allow/deny prompts for the Inbox, in jobs.pendingPermissions'
  * shape: one of the agent's own (Always allow is offered; Approve All takes
- * it) and one of the guard's hard gates (Allow once only, never in bulk). Demo has no running jobs, so
- * harness.inbox reads these instead.
+ * it), one of the guard's hard gates (Allow once only, never in bulk) and a
+ * Slack DM to read, edit and send. Demo has no running jobs, so harness.inbox
+ * reads these instead.
  */
 function permissions() {
+  const dm = { channel_id: "D0JORDAN", message: `Hi Jordan, the CSV export fix is up: *filtered exports keep their last row* now.\nPR: <${GH}/490|#490>. Could you check it against the customer's file before I merge?` };
   return [
+    {
+      runId: "1732530001.000100",
+      askId: "m-perm3-tu-ask",
+      tool: "mcp__slack__slack_send_message",
+      display: "slack_send_message",
+      description: "",
+      reason: "",
+      command: JSON.stringify(dm),
+      summary: "slack_send_message: D0JORDAN",
+      message: { to: dm.channel_id, name: "@Jordan Lee", thread: "", text: dm.message, field: "message" },
+      askedAt: now() - 60,
+      always: false,
+      routine: false,
+    },
     {
       runId: "t-241125-web-131-rate-limit",
       askId: "m-perm1-tu-ask",

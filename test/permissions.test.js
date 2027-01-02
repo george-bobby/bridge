@@ -130,6 +130,43 @@ test("relay decides every prompt its workers raise, the ones you start too; off,
   assert.equal(logged().length, quiet, "relay off logs nothing");
 });
 
+test("a message it would send: its card has the text and recipient; Send with an edit sends the edit, as Claude's input or Devin's resend, and the record keeps it", async () => {
+  const card = (t) => waitFor(async () => (await api("GET", "/api/inbox")).permissions.find((p) => p.runId === t.taskId), 15000, `${t.taskId}'s card`);
+  const steps = async (id) => (await messagesOf(id)).filter((m) => m.role === "assistant").flatMap((m) => m.steps || []);
+  const edit = "Shipped the *export* fix.\nThanks all";
+
+  const claude = await spawnTask("slack edit", "stub:ask=slack\nstub:report=ready-for-review", { mode: "acceptEdits" });
+  const c = await card(claude);
+  assert.deepEqual(c.message, { to: "C123", thread: "1732530001.000100", text: "Shipped the export fix", field: "message" });
+  assert.equal((await api("POST", `/api/runs/${claude.taskId}/answer`, { askId: c.askId, behavior: "allow", text: edit })).ok, true);
+  await waitFor(statusIs(claude.taskId, "ready-for-review"), 15000, "claude report");
+  const said = await steps(claude.taskId);
+  assert.ok(said.some((s) => s.kind === "text" && s.text.includes(`answer: allow sent: ${JSON.stringify(edit)}`)), "the call went out with your text");
+  assert.deepEqual(["state", "edited"].map((k) => said.find((s) => s.ask).ask[k]), ["allowed", edit]);
+
+  // Sent unchanged: no edit on the record, the call as the agent made it.
+  const plain = await spawnTask("slack as is", "stub:ask=slack\nstub:report=ready-for-review", { mode: "acceptEdits" });
+  const p = await card(plain);
+  assert.equal((await api("POST", `/api/runs/${plain.taskId}/answer`, { askId: p.askId, behavior: "allow", text: "Shipped the export fix" })).ok, true);
+  await waitFor(statusIs(plain.taskId, "ready-for-review"), 15000, "plain report");
+  assert.equal((await steps(plain.taskId)).find((s) => s.ask).ask.edited, undefined);
+  assert.ok((await steps(plain.taskId)).some((s) => s.kind === "text" && /answer: allow"?$/.test(s.text)));
+
+  // Devin's approval can't carry an edit: refused with your text, its word-for-word resend goes without asking again.
+  const devin = await spawnTask("devin slack", "stub:devinask=slack\nstub:report=ready-for-review", { opts: { agent: "devin", permissionMode: "acceptEdits" } });
+  const d = await card(devin);
+  assert.deepEqual([d.tool, d.message.text], ["mcp__slack__slack_send_message", "Shipped the export fix"]);
+  assert.equal((await api("POST", `/api/runs/${devin.taskId}/answer`, { askId: d.askId, behavior: "allow", text: edit })).ok, true);
+  await waitFor(() => stubLines(devin.taskId).some((l) => l.sent), 20000, "sent as edited");
+  const answered = stubLines(devin.taskId).filter((l) => l.answered);
+  assert.deepEqual(answered.map((l) => l.answered.outcome.optionId), ["reject_once", "allow_once"]);
+  assert.equal(stubLines(devin.taskId).find((l) => l.sent).sent, edit);
+  assert.ok(!(await api("GET", "/api/inbox")).permissions.some((x) => x.runId === devin.taskId), "nothing waits for you");
+  await waitFor(idle(devin.taskId), 15000, "idle");
+  const asked = (await steps(devin.taskId)).filter((s) => s.ask).map((s) => [s.ask.state, s.ask.edited]);
+  assert.deepEqual(asked, [["denied", edit], ["allowed", edit]]);
+});
+
 test("Auto is Claude Code's auto mode and never Bypass: what it still asks waits for you with relay off, relay decides it with relay on but a Slack post", async (t0) => {
   const auto = { opts: { permissionMode: "auto" } };
   const transcript = async (id) => JSON.stringify((await api("GET", `/api/runs/${id}`)).run.messages);

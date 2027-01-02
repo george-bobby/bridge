@@ -28,6 +28,29 @@ const { policyVerdict, covered, workingMode, tuneOf, modeLine, lead, routingLine
 
 let steerSeq = 0; // steers in the order they were sent, across chats and processes
 
+/**
+ * A message you edited for an agent whose approval can't carry an edited
+ * input (agents.js `answer`: Codex, Devin), by chat: refused with your text
+ * to send again, its resend within the hour, the same call with exactly your
+ * text and nothing else changed, is already yours and goes without asking twice.
+ */
+const resends = new Map();
+/** A value's JSON with object keys sorted: two calls compare whatever order their arguments came in. */
+const canon = (v) => JSON.stringify(v, (_, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x));
+function resent(runId, tool, input) {
+  const r = resends.get(runId);
+  if (!r) return false;
+  if (Date.now() - r.at > 3600_000) {
+    resends.delete(runId);
+    return false;
+  }
+  if (r.tool !== tool || r.input !== canon(input)) return false;
+  resends.delete(runId);
+  return true;
+}
+/** Line breaks as one `\n`: a form's CRLF is no edit. */
+const lf = (s) => String(s).replace(/\r\n?/g, "\n");
+
 /** One NDJSON frame to a child's stdin. Silent on a closed pipe: every caller
  *  is answering something, and a session that has already gone is not an error
  *  worth surfacing to whoever pressed the button. */
@@ -608,6 +631,9 @@ function wire(child, runId, msgId, kind, gate = null) {
     // the whole input (server/asks.js) rather than left for the app to go
     // looking for in the clipped raw.
     const lifted = asks.lift(tool, input);
+    // A message it would send: the card shows it whole and lets you edit it (settle).
+    const message = NOT_PERMISSION.has(tool) ? null : asks.message(tool, input);
+    const again = !!message && resent(runId, tool, input);
     const ask = {
       id: askId,
       requestId: ev.request_id,
@@ -619,6 +645,8 @@ function wire(child, runId, msgId, kind, gate = null) {
       plan: lifted && lifted.plan ? lifted.plan : "",
       ...(lifted && lifted.title ? { title: lifted.title } : {}),
       ...(lifted && lifted.clipped ? { clipped: true } : {}),
+      ...(message ? { message } : {}),
+      ...(again ? { edited: message.text } : {}),
       raw: JSON.stringify(input).slice(0, 4000),
       suggestions: Array.isArray(req.permission_suggestions) ? req.permission_suggestions : [],
       blockedPath: String(req.blocked_path || ""),
@@ -636,6 +664,31 @@ function wire(child, runId, msgId, kind, gate = null) {
         if (step) step.ask = ask;
       });
       push({ blockAsk: { i, ask } });
+    }
+
+    if (again) {
+      job.asks.get(askId).auto = true;
+      setImmediate(() => {
+        try {
+          answerAsk(runId, askId, { behavior: "allow" });
+        } catch {}
+      });
+      return;
+    }
+    // Whom it goes to by name, once Slack says (the card shows the id until then).
+    if (message && /slack/i.test(tool)) {
+      (env.demo ? require("./demo").slack : require("./slack"))
+        .recipient(message.to)
+        .then((name) => {
+          if (!name || !job.asks.has(askId)) return;
+          message.name = name;
+          if (i >= 0) {
+            patch(() => {});
+            push({ blockAsk: { i, ask } });
+          }
+          inboxChanged();
+        })
+        .catch(() => {});
     }
 
     // Bridge answers what it can itself (server/relay.js live()): a worker
@@ -690,11 +743,18 @@ function wire(child, runId, msgId, kind, gate = null) {
 
   /** Resolve one ask. Called from answerAsk() in server/jobs.js, which owns the lookup. */
   function settle(askId, entry, decision) {
-    const { behavior, message, answers, always } = decision;
-    const allow = behavior === "allow";
+    const { behavior, answers, always, text } = decision;
+    const sends = entry.ask && entry.ask.message;
+    // Your edit of a message it would send goes out as the call's own input;
+    // an agent whose approval can't carry one is refused with your text to send again (resends).
+    const edited = behavior === "allow" && sends && typeof text === "string" && text.trim() && lf(text) !== lf(entry.input[sends.field]) ? text : "";
+    const again = !!edited && !!(owner && owner.answer);
+    if (again) resends.set(runId, { tool: entry.tool, input: canon({ ...entry.input, [sends.field]: edited }), at: Date.now() });
+    const message = again ? `${env.slackUserName} edited this message before it went out. Send it again with exactly this text, to the same ${sends.thread ? "thread" : "recipient"}, changing nothing else:\n\n${edited}` : decision.message;
+    const allow = behavior === "allow" && !again;
     const suggestions = (entry.ask && entry.ask.suggestions) || [];
     const response = allow
-      ? { behavior: "allow", updatedInput: answers ? { ...entry.input, answers } : entry.input }
+      ? { behavior: "allow", updatedInput: answers ? { ...entry.input, answers } : edited ? { ...entry.input, [sends.field]: edited } : entry.input }
       : { behavior: "deny", message: message || `Denied by ${env.slackUserName} from the dashboard.` };
     // "Always allow": the rules the agent itself proposed for this call, applied as it would in a terminal.
     if (allow && always && suggestions.length) response.updatedPermissions = suggestions;
@@ -718,7 +778,7 @@ function wire(child, runId, msgId, kind, gate = null) {
 
     const i = entry.stepIndex;
     const state = allow ? "allowed" : "denied";
-    const answer = answers ? Object.values(answers).join("; ") : message || "";
+    const answer = answers ? Object.values(answers).join("; ") : again ? "" : message || "";
     // Codex can ask twice about one call: the step's card is the latest request's, and only its answer settles it.
     const shown = !!(stepAt(i) && stepAt(i).ask && stepAt(i).ask.id === askId);
     patch(() => {
@@ -727,6 +787,7 @@ function wire(child, runId, msgId, kind, gate = null) {
         step.ask.state = state;
         step.ask.answer = answer;
         step.ask.decidedAt = Math.floor(Date.now() / 1000);
+        if (edited) step.ask.edited = edited;
         // Only relay answers a question or plan for you (relay.live): its record says so.
         if (entry.auto && NOT_PERMISSION.has(entry.tool)) step.ask.by = "relay";
       }

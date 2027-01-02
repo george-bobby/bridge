@@ -33,6 +33,7 @@ A worker's report also shows in its Details panel, each question and action requ
 - **Type an answer** and send it.
 - **Approve** or **Decline** an action request: the session makes the write only after you approve it, and its own permission mode may ask you once more before it goes out. A declined one is gone.
 - **Allow** or **Deny** a permission card. Always allow, when offered, trusts the rule the agent proposed for calls like it.
+- **Send** a message a session wants to send (a Slack post or DM): its card shows whom it goes to, by name once Slack says, and the message as Slack shows it. **Edit** opens it in a box to change, and Send sends what the card holds (⌘↩ while you edit); **Deny** sends nothing. The chat's card keeps what was sent and says when you edited it. A send with settings this card can't show (a send time, cc) gets the usual Allow card instead.
 - **Resume** a stopped worker, with an optional note.
 - **×** dismisses a question or a stopped worker: it leaves the Inbox, and the session isn't told. The card in the chat's Details panel has Dismiss too.
 - **⋯**: Remind me tomorrow, or Move to To-dos. The ask waits in To-dos until you tick it off.

@@ -109,7 +109,8 @@
  * stub:codexask=command|edit|input (a command outside its sandbox, a file
  * change, a request_user_input question), and in a turn whose collaboration
  * mode is plan Codex proposes a plan (a `plan` item) and writes no report;
- * stub:devinask (a command), and in its plan mode Devin asks to leave it with
+ * stub:devinask (a command; =slack a Slack post, which it sends again as told
+ * when refused with an edit), and in its plan mode Devin asks to leave it with
  * its plan, building on (and reporting) only once that's allowed.
  * Run as `cursor-agent -p … --workspace` (CURSOR_AGENT_BIN) it is Cursor: the
  * prompt on stdin (logged as `prompt`), one stream-json turn that honours
@@ -407,7 +408,7 @@ async function ask(kind) {
   const suggestions = kind === "suggest" ? [{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: "npm test:*" }], behavior: "allow", destination: "localSettings" }] : undefined;
   const asks = {
     routine: { tool_name: "Bash", input: { command: "curl -X POST https://api.example.com/hook -d x" } },
-    slack: { tool_name: "mcp__slack__slack_send_message", input: { channel_id: "C123", text: "Shipped the export fix" } },
+    slack: { tool_name: "mcp__slack__slack_send_message", input: { channel_id: "C123", message: "Shipped the export fix", thread_ts: "1732530001.000100" } },
     rm: { tool_name: "Bash", input: { command: 'rm -rf "$(mktemp -d)/x"' }, decision_reason: "Dangerous rm operation on statically-unresolvable target: command substitution output" },
     own: { tool_name: "Bash", input: { command: "npm test" } },
     question: { tool_name: "AskUserQuestion", input: { questions: [{ question: "Which store?", options: [{ label: "Redis" }, { label: "Postgres" }] }] }, requires_user_interaction: true },
@@ -426,7 +427,9 @@ async function ask(kind) {
   const rules = updates.filter((u) => u.type !== "setMode");
   const mode = updates.find((u) => u.type === "setMode");
   const answers = answer.updatedInput && answer.updatedInput.answers;
-  say(`answer: ${answer.behavior}${rules.length ? ` always: ${rules.length}` : ""}${mode ? ` mode: ${mode.mode}` : ""}${answer.message ? ` (${answer.message})` : ""}${answers ? ` answers: ${JSON.stringify(answers)}` : ""}`);
+  // A message sent as edited: the call's input came back changed.
+  const sent = answer.updatedInput && answer.updatedInput.message !== req.input.message && answer.updatedInput.message;
+  say(`answer: ${answer.behavior}${rules.length ? ` always: ${rules.length}` : ""}${mode ? ` mode: ${mode.mode}` : ""}${answer.message ? ` (${answer.message})` : ""}${answers ? ` answers: ${JSON.stringify(answers)}` : ""}${sent ? ` sent: ${JSON.stringify(sent)}` : ""}`);
 }
 
 async function stream(n) {
@@ -842,7 +845,16 @@ function devin() {
       modes.currentModeId = picked === "plan_bypass" ? "bypass" : "accept-edits";
       update({ sessionUpdate: "tool_call_update", toolCallId: "xp1", status: "completed", _meta: { "cognition.ai/inferenceToolName": "exit_plan_mode" } });
     }
-    if (d.devinask) {
+    // A Slack post (an MCP call), asked about; told to send an edited one again, it sends exactly that.
+    const resend = /Send it again with exactly this text[^\n]*\n\n([\s\S]*)$/.exec(text);
+    if (d.devinask === "slack" || resend) {
+      const message = resend ? resend[1] : "Shipped the export fix";
+      update({ sessionUpdate: "tool_call", toolCallId: "ts1", title: "slack_send_message", kind: "other", rawInput: { server_name: "slack", tool_name: "slack_send_message", arguments: { channel_id: "C123", message } }, _meta: { "cognition.ai/inferenceToolName": "mcp_call_tool" } });
+      const r = await askClient("session/request_permission", { sessionId: session, toolCall: { toolCallId: "ts1" }, options: [{ optionId: "allow_once", name: "Allow", kind: "allow_once" }, { optionId: "reject_once", name: "Reject", kind: "reject_once" }] }, `perm-${Date.now()}`);
+      const ok = ((r || {}).outcome || {}).optionId === "allow_once";
+      rpcLog({ answered: r, ...(ok ? { sent: message } : {}) });
+      update({ sessionUpdate: "tool_call_update", toolCallId: "ts1", status: ok ? "completed" : "failed", content: [] });
+    } else if (d.devinask) {
       exec("t9", "git push origin feat");
       const r = await askClient("session/request_permission", { sessionId: session, toolCall: { toolCallId: "t9", _meta: { "cognition.ai/editableCommand": "git push origin feat" } }, options: [{ optionId: "allow_once", name: "Allow", kind: "allow_once" }, { optionId: "allow_session", name: "Yes, allow for this session", kind: "allow_always" }, { optionId: "reject_once", name: "Reject", kind: "reject_once" }] }, `perm-${Date.now()}`);
       rpcLog({ answered: r });
