@@ -415,6 +415,9 @@ test("an OUTCOME the orchestrator acted on since the report is one line riding a
   // The report written, then the orchestrator steers a follow-up in before the worker's turn ends: folded as it's relayed.
   const c = await spawnTask("acted before its turn ended", "stub:wait=60");
   await waitFor(async () => !(await idle(c.taskId)()), 10000, "worker busy");
+  // A relaunch it refuses (the worker is running, not stuck) isn't acting on it.
+  assert.notEqual(cliAs(as, "relaunch", c.taskId).code, 0);
+  assert.equal(meta(c.taskId).actedAt, undefined);
   const report = path.join(DATA, "tasks", c.taskId, "report.md");
   fs.writeFileSync(report, "---\nstatus: blocked\nbranch: stub-branch\n---\n## TL;DR\nBlocked on the migration.\n\n## Open questions\nNone\n\n## Action requests\nNone\n\n## For you\nNone\n");
   const written = Math.floor(fs.statSync(report).mtimeMs / 1000);
@@ -426,6 +429,40 @@ test("an OUTCOME the orchestrator acted on since the report is one line riding a
   await ticks(4);
   assert.equal((await relays(c.taskId)).length, 0, "no turn of its own");
   assert.equal(meta(c.taskId).status, "blocked");
+
+  // What the turn's end found after the act (a task it started that failed) is news: its OUTCOME keeps its turn.
+  const f = await spawnTask("failed after the act", "stub:wait=60\nstub:failtask");
+  await waitFor(async () => !(await idle(f.taskId)()), 10000, "worker busy");
+  const fr = path.join(DATA, "tasks", f.taskId, "report.md");
+  fs.writeFileSync(fr, "---\nstatus: ready-for-review\nbranch: stub-branch\n---\n## TL;DR\nDone.\n\n## Open questions\nNone\n\n## Action requests\nNone\n\n## For you\nNone\n");
+  const fw = Math.floor(fs.statSync(fr).mtimeMs / 1000);
+  await waitFor(() => Math.floor(Date.now() / 1000) > fw, 3000, "a second on");
+  assert.match(cliAs(as, "followup", f.taskId, "Looks good.").out, /steered/);
+  release(f.taskId);
+  const late = await waitFor(async () => (await relays(f.taskId))[0], 20000, "relayed as a turn");
+  assert.match([late, ...(late.parts || [])].map((p) => p.text).join("\n"), /tasks it started that failed or were cut off: 1/);
+  assert.equal(folded(f.taskId).length, 0);
+  await waitFor(idle(f.taskId), 15000, "worker idle");
+  await waitFor(idle(orch), 15000, "orchestrator idle");
+
+  // A routine OUTCOME already riding (its worker went on) and a newer blocked one that opens a turn: acting folds both.
+  await busy();
+  // Its brief writes no report (every turn of the stub reads it): each report is a follow-up's, and the orchestrator's writes none.
+  const g = await spawnTask("two queued", "stub:say=Looked around.");
+  await waitFor(idle(g.taskId), 15000, "worker idle");
+  assert.equal((await api("POST", `/api/runs/${g.taskId}/followup`, { text: "stub:report=ready-for-review" })).ok, true);
+  await waitFor(() => meta(g.taskId).lastRelay, 15000, "its OUTCOME queued");
+  await waitFor(idle(g.taskId), 15000, "worker idle");
+  assert.equal((await api("POST", `/api/runs/${g.taskId}/followup`, { text: "stub:report=blocked" })).ok, true);
+  await waitFor(() => eventsOf(g.taskId).some((e) => e.name === "relay-quiet" && /still queued/.test(e.text)), 15000, "the first rides along");
+  await waitFor(idle(g.taskId), 15000, "worker idle");
+  assert.equal(cliAs(as, "followup", g.taskId, "Thanks, rebase after #12.").code, 0);
+  await waitFor(() => folded(g.taskId).length === 1, 10000, "folded as it acted");
+  await waitFor(idle(g.taskId), 15000, "worker idle");
+  release(orch);
+  await waitFor(idle(orch), 15000, "orchestrator idle");
+  await ticks(4);
+  assert.equal((await relays(g.taskId)).length, 0, "neither opens a turn");
 
   // Nothing acted on, an idle orchestrator: the OUTCOME's turn starts as the report lands, no tick in between.
   const d = await spawnTask("relayed at once", "stub:report=blocked");

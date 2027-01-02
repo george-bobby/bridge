@@ -325,7 +325,8 @@ const settling = (taskId) => tasks.openDecisions().filter((d) => d.taskId === ta
 /**
  * The orchestrator acted on this worker (`acted`) after it last wrote its
  * report, say it read the file mid-turn and followed up before the worker's
- * turn ended, and the report leaves it nothing to settle.
+ * turn ended, and the report leaves it nothing to settle. What the turn's
+ * end found (tasks it started that failed, open task-list items) is news.
  */
 function actedSince(taskId, meta, info) {
   let written;
@@ -334,6 +335,7 @@ function actedSince(taskId, meta, info) {
   } catch {
     return false;
   }
+  if ((info.failed || []).length || (info.open || []).length) return false;
   return (meta.actedAt || 0) > written && !settling(taskId).some((d) => !(info.auto && info.auto.has(d.id)));
 }
 
@@ -1408,14 +1410,15 @@ async function followup(id, raw, { mode = "", schedule = "", by = "", replace = 
   const c = /^\/compact(?:\s+([\s\S]*))?$/.exec(text);
   if (c && !jobs.isRunning(id) && !jobs.held()) return { compacted: true, native: jobs.compact(id, { config: store.readConfig(), instructions: c[1] || "" }).native };
   const config = store.readConfig();
-  if (projects.isOrchestrator(by)) acted(id);
-  if (mode === "steer") return jobs.steer(id, text, { config, by });
-  if (mode === "interrupt") return jobs.interrupt(id, text, { config, by });
+  // Acting on a worker, once it's accepted: what it reported so far is handled.
+  const did = (out) => (projects.isOrchestrator(by) && acted(id), out);
+  if (mode === "steer") return did(jobs.steer(id, text, { config, by }));
+  if (mode === "interrupt") return did(jobs.interrupt(id, text, { config, by }));
   // A Slack-thread chat that was never started gets a worktree and a
   // brief first: whatever you type into it lands on an ordinary worker.
   const pre = store.loadRun(id);
   if (pre && !pre.setup && !store.hasSession(pre) && pre.channelId && pre.threadTs && !tasks.exists(id)) await prepareSlack(id, { words: text });
-  const msg = jobs.startFollowup(id, text, { config, queue: true, by, ...(schedule ? { schedule, label: "schedule" } : {}) });
+  const msg = did(jobs.startFollowup(id, text, { config, queue: true, by, ...(schedule ? { schedule, label: "schedule" } : {}) }));
   return { message: msg, queued: !!(msg && msg.queued), ...(msg && msg.queued ? { id: msg.id, held: msg.held, position: msg.position } : {}) };
 }
 
@@ -1449,8 +1452,8 @@ function promoteQueued(id, qid, mode, by) {
 
 /** `tag`: its event's, for Bridge's own retry (rewind.resume). */
 async function relaunch(taskId, note = "", { event = true, by = "", tag = null } = {}) {
-  if (by === "orchestrator") acted(taskId);
-  if (jobs.isRunning(taskId) && stuck.get(taskId)) return unstick(taskId, { note, by });
+  const did = (out) => (by === "orchestrator" && acted(taskId), out);
+  if (jobs.isRunning(taskId) && stuck.get(taskId)) return did(unstick(taskId, { note, by }));
   if (jobs.isRunning(taskId)) throw new Error("that worker is running; send a follow-up instead");
   const run = store.loadRun(taskId);
   if (!run) throw new Error("unknown task");
@@ -1463,13 +1466,15 @@ async function relaunch(taskId, note = "", { event = true, by = "", tag = null }
   // Any agent's session carries on with a note (another agent's gets a handoff);
   // with none at all the task starts over.
   if (!store.hasSession(run)) {
-    return jobs.startTask(taskId, { config: store.readConfig(), note: "Relaunched." });
+    return did(jobs.startTask(taskId, { config: store.readConfig(), note: "Relaunched." }));
   }
   const meta = tasks.readMeta(taskId) || {};
-  return jobs.startFollowup(
-    taskId,
-    `[harness] You were interrupted (last state: ${meta.status || "unknown"}). Pick up where you left off: check the worktree's git status and your report, then continue toward the definition of done. ${noteOf(note, by)}`.trim(),
-    { config: store.readConfig(), role: "harness", label: "relaunch" }
+  return did(
+    jobs.startFollowup(
+      taskId,
+      `[harness] You were interrupted (last state: ${meta.status || "unknown"}). Pick up where you left off: check the worktree's git status and your report, then continue toward the definition of done. ${noteOf(note, by)}`.trim(),
+      { config: store.readConfig(), role: "harness", label: "relaunch" }
+    )
   );
 }
 

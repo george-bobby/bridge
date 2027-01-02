@@ -54,7 +54,7 @@ Each menu item shows how many asks it acts on. One with nothing to act on is gre
 
 Bridge checks every running turn every 30 seconds and lists one in Stuck when:
 
-- **No output**: its agent has said nothing for 20 minutes with no command running, or for an hour with one still running.
+- **No output**: its agent has said nothing for 20 minutes with no command running, or for an hour with one still running (for Cursor waiting on a background command, 20 minutes past the wait's own limit when that's later).
 - **No CPU**: a command has run for 15 minutes while its processes used no CPU at all, so it is most likely waiting on something that will never come (a prompt, a lock, a dead server). Waits that mean to wait, like `sleep` or `gh run watch` anywhere in the command, don't count.
 - **Running long**: the turn has worked for 3 hours, not counting time a command it started was busy (a build, a test run, or Cursor waiting on one in the background). Time spent polling CI counts.
 

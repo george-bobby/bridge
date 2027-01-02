@@ -70,21 +70,25 @@ function input(last) {
   return { command: String(last.raw || "").replace(/\\[nt]/g, " ") };
 }
 
+/** The open call's step: the last one the transcript kept, unless that's another tool's (a capped transcript keeps no new steps). */
+const open = (t) => (t.calls && t.last && (!t.tool || t.last.name === t.tool) ? t.last : null);
+
 /** Cursor's wait on a background command the turn started. */
-const awaits = (t) => !!t.calls && !!t.last && t.last.name === "await";
+const awaits = (t) => !!open(t) && open(t).name === "await";
 
 /** The open call waits on purpose: a wait command anywhere in it, or Cursor's `await`. */
 function waiting(t) {
-  if (!t.calls || !t.last) return false;
+  const last = open(t);
+  if (!last) return false;
   if (awaits(t)) return true;
-  const c = input(t.last).command;
-  return WAITS.test(`${Array.isArray(c) ? c.join(" ") : String(c || "")} ${t.last.detail || ""}`);
+  const c = input(last).command;
+  return WAITS.test(`${Array.isArray(c) ? c.join(" ") : String(c || "")} ${last.detail || ""}`);
 }
 
 /** How long the turn may go without an event. */
 function quietFor(t) {
   if (!t.calls) return QUIET;
-  const block = awaits(t) ? Number(input(t.last).blockUntilMs) || 0 : 0;
+  const block = awaits(t) ? Number(input(open(t)).blockUntilMs) || 0 : 0;
   return Math.max(QUIET_TOOL, block + QUIET);
 }
 
@@ -125,7 +129,8 @@ function step(turns, now = Date.now(), witness = () => 0) {
       w.quiet = Math.max(0, Math.min(dt, now - t.lastEventAt));
     } else if (!busy) w.quiet += dt;
     idleness(w, t, busy, dt, now);
-    if (!busy && !awaits(t) && !w.working) w.turn += dt;
+    // A poll's own processes may use CPU too: still polling.
+    if (!busy && !awaits(t) && !(w.working && !waiting(t))) w.turn += dt;
     w.tool = t.tool;
     w.last = t.last;
     w.calls = t.calls;

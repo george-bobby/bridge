@@ -196,9 +196,16 @@ test("long: only the turn's own time counts, not a call at work or Cursor's awai
   // Polling CI in a loop of waits: its own time, long at 3 h as before.
   fresh();
   const t2 = clock;
-  const poll = (now) => turn({ runId: "polls", lastEventAt: now, calls: 1, toolAt: t2, last: { name: "Bash", detail: "sleep 590; gh pr checks 1" }, toolCpu: { at: now, procs: 1 + (Math.floor((now - t2) / MIN) % 2), cpu: 0.1, pids: [] } });
+  // A poller whose own processes use CPU too.
+  let spent = 0;
+  const poll = (now) => turn({ runId: "polls", lastEventAt: now, calls: 1, toolAt: t2, last: { name: "Bash", detail: "sleep 590; gh pr checks 1" }, toolCpu: { at: now, procs: 1 + (Math.floor((now - t2) / MIN) % 2), cpu: (spent += 1), pids: [] } });
   assert.deepEqual(run(179 * MIN, poll), []);
   assert.deepEqual(run(MIN, poll), ["polls"]);
+  // A capped transcript's last step, an await long done, isn't the call open now.
+  fresh();
+  const capped = (now) => turn({ runId: "capped", agent: "cursor", lastEventAt: now, calls: 1, tool: "Shell", last: { name: "await", raw: JSON.stringify({ blockUntilMs: 30 * MIN }) } });
+  assert.deepEqual(run(179 * MIN, capped), []);
+  assert.deepEqual(run(MIN, capped), ["capped"]);
 });
 
 /* ---------------------------------------------------- against a server */
