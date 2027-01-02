@@ -144,6 +144,9 @@ test("a daemon Paseo was updated under is restarted on the new version", async (
   const s = await paseo.setup();
   assert.deepEqual([s.host.version, s.host.stale, s.plugin.state], ["0.18.0", false, "running"]);
   assert.deepEqual(calls().map((c) => `${c.home}: ${c.args.join(" ")}`), ["bridge: daemon start --json", "bridge: daemon stop --json", "bridge: daemon start --json", "bridge: plugin reload bridge"]);
+  fs.writeFileSync(process.env.FAKE_PASEO_STATE, JSON.stringify({ ...state(), cli: "0.17.5" }));
+  await paseo.setup();
+  assert.equal((await paseo.status()).host.version, "0.17.5", "any other version than the CLI's, not only an older one");
 });
 
 test("without Paseo it says so and refuses to set up", async () => {

@@ -13,9 +13,9 @@
  *
  * Setting up takes minutes (daemon start, plugin reload or install), so the
  * routes only start it (`begin`, one run at a time) and `status()` says it's
- * `working`, then why it `failed`. A daemon older than the CLI is restarted
- * (`start`): Paseo Desktop updates itself under a running daemon, which then
- * can't start plugin workers from the replaced app bundle.
+ * `working`, then why it `failed`. A daemon on another version than the CLI
+ * is restarted (`start`): Paseo Desktop updates itself under a running
+ * daemon, which then can't start plugin workers from the replaced app bundle.
  *
  * The pairing link is a single-use invitation to this Mac: it is only ever
  * returned to a POST (which sessions can't send, see hooks/guard.js) and
@@ -98,7 +98,7 @@ let job = null;
 let failed = "";
 let last = null;
 
-/** The daemon's version, and whether it's older than the CLI's (Paseo updated under it). */
+/** The daemon's version, and whether it isn't the CLI's (Paseo updated under it). */
 async function daemon() {
   const [status, cliVersion] = await Promise.all([run(["daemon", "status", "--json"]), run(["--version"])]);
   const d = parse(status.out) || {};
