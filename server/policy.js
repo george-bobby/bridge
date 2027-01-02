@@ -709,7 +709,7 @@ function slackGet(url, what, policy) {
  */
 const BRIDGE_WRITES = [
   /^\/api\/tasks$/,
-  /^\/api\/tasks\/[^/]+\/(relaunch|plan|cleanup|merge)$/,
+  /^\/api\/tasks\/[^/]+\/(relaunch|plan|cleanup|merge|lane)$/,
   /^\/api\/runs$/,
   /^\/api\/runs\/[^/]+\/(followup|agent|artifact)$/,
   /^\/api\/decisions\/[^/]+$/,

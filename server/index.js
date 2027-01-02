@@ -45,6 +45,7 @@ const artifacts = require("./artifacts");
 const whatStarted = require("./started");
 const stuck = require("./stuck");
 const plan = require("./plan");
+const lane = require("./lane");
 const { json } = require("./text");
 
 // A turn's edits to its artifacts become one version each (server/artifacts.js).
@@ -414,6 +415,31 @@ async function handle(req, res) {
         if (why) return forbid(why);
         const items = plan.op(id, String(body.op || ""), Array.isArray(body.args) ? body.args.map(String) : []);
         return ok({ plan: items, lines: plan.lines(items) });
+      }
+      // The heavy lane (`bridge lane`, server/lane.js): a chat's command asks for a slot, waits its turn, leaves.
+      const lm = req.method === "POST" && p.match(/^\/api\/tasks\/([^/]+)\/lane$/);
+      if (lm) {
+        const id = store.safeId(decodeURIComponent(lm[1]));
+        if (!id || !store.loadRun(id)) return sendJson(res, 404, { ok: false, error: "no such chat" });
+        const why = by && roster.refuse(by, id, { self: true });
+        if (why) return forbid(why);
+        const op = String(body.op || "");
+        if (op === "join") {
+          if (!Number.isInteger(Number(body.pid)) || Number(body.pid) < 2) return sendJson(res, 400, { ok: false, error: "join needs its process's pid" });
+          try {
+            const out = await lane.join(id, { pid: Number(body.pid), label: body.label });
+            harness.publishWatches();
+            return ok({ lane: out });
+          } catch (e) {
+            return sendJson(res, 400, { ok: false, error: e.message });
+          }
+        }
+        if (op === "poll" || op === "leave") {
+          const out = await lane[op](String(body.id || ""));
+          harness.publishWatches();
+          return ok({ lane: out });
+        }
+        return sendJson(res, 400, { ok: false, error: "op is join, poll or leave" });
       }
       const tm = p.match(/^\/api\/tasks\/([^/]+)(?:\/(\w+))?$/);
       if (tm) {

@@ -52,6 +52,7 @@ const asks = require("./asks");
 const agents = require("./agents");
 const stuck = require("./stuck");
 const load = require("./load");
+const lane = require("./lane");
 const nudge = require("./nudge");
 const snags = require("./snags");
 const rerun = require("./rerun");
@@ -1197,7 +1198,8 @@ async function notRequired(m, pr, was, r) {
  * the composer, docs/dev/chat.md): each watched open PR (`pr`, the last
  * look's, with `lookedAt`) and each failed turn waiting for its agent to
  * answer again (`retry`: `next` check in ms, `checks` of `max`), and an
- * overloaded Mac (`load`, server/load.js view: null while there's none).
+ * overloaded Mac (`load`, server/load.js view: null while there's none),
+ * and the heavy lane (`lane`, server/lane.js view: null while it's empty).
  * `every`: the tick. Stuck turns and schedules the app has already (the
  * Inbox, schedules).
  */
@@ -1206,7 +1208,8 @@ function watching() {
   const pr = Object.entries(prWatch.runs).flatMap(([runId, list]) => list.map((p) => ({ runId, ...p })));
   // A retry whose turn is running again is that turn now, not a wait.
   const retry = [...retries].filter(([runId]) => !jobs.isRunning(runId)).map(([runId, r]) => ({ runId, agent: (agents.AGENTS[r.agent] || {}).label || r.agent, why: r.why || "", checks: r.checks, max: RETRY_CHECKS, next: r.next }));
-  return { every: TICK, lookedAt: prWatch.at, error: prWatch.error, pr, retry, load: load.view() };
+  const l = lane.view();
+  return { every: TICK, lookedAt: prWatch.at, error: prWatch.error, pr, retry, load: load.view(), lane: l.run.length || l.wait.length ? l : null };
 }
 
 let watchStamp = "";
@@ -1221,7 +1224,7 @@ function publishWatches() {
 
 /** The tick's look for turns that stopped moving (server/stuck.js), with each open call's own CPU from the load watch. */
 function checkStuck() {
-  const turns = jobs.turns().map((t) => ({ ...t, toolCpu: load.tool(t.runId) }));
+  const turns = jobs.turns().map((t) => ({ ...t, toolCpu: load.tool(t.runId), laneWait: lane.waiting(t.runId) }));
   const { raised, changed } = stuck.step(turns, Date.now(), devinSeen);
   for (const runId of raised) raiseStuck(runId);
   if (changed || raised.length) bus.broadcast("inbox", inbox());
@@ -2096,6 +2099,7 @@ function start() {
 
 module.exports = {
   start,
+  publishWatches,
   clear,
   ensureOrchestrator,
   updateProject,
