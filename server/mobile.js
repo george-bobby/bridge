@@ -833,7 +833,7 @@ const JS = `(function () {
   function busy() {
     var a = document.activeElement, i, t = document.getElementsByTagName("textarea");
     if (a && (a.tagName === "TEXTAREA" || a.tagName === "INPUT" || a.tagName === "SELECT")) return true;
-    for (i = 0; i < t.length; i++) if (t[i].value && t[i].value !== t[i].defaultValue) return true;
+    for (i = 0; i < t.length; i++) if (t[i].value !== t[i].defaultValue) return true;
     return document.querySelectorAll("input:checked").length > 0;
   }
   var waiting = false;
