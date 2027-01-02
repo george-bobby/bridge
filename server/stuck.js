@@ -103,7 +103,7 @@ function quietFor(t) {
 
 /** Why a turn is stuck, or null. */
 function judge(t, w) {
-  if (t.awaiting || t.idle || t.stopping) return null;
+  if (t.awaiting || t.idle || t.stopping || t.laneWait) return null;
   if (t.calls && w.idle >= HUNG) return { kind: "hung", ms: w.idle };
   if (w.quiet >= quietFor(t)) return { kind: "quiet", ms: w.quiet };
   if (w.turn >= LONG) return { kind: "long", ms: w.turn };
@@ -132,7 +132,8 @@ function step(turns, now = Date.now(), witness = () => 0) {
       changed = changed || (!!w && shown(w));
       watch.set(t.runId, (w = { msgId: t.msgId, event: t.lastEventAt, quiet: 0, turn: 0, idle: 0, cpu: 0, procs: 0, toolAt: 0, startedAt: now, why: null }));
     }
-    const busy = t.awaiting || t.idle || t.stopping;
+    // A command waiting its turn in the heavy lane (server/lane.js) waits on purpose, like a card.
+    const busy = t.awaiting || t.idle || t.stopping || t.laneWait;
     if (t.lastEventAt !== w.event) {
       w.event = t.lastEventAt;
       w.quiet = Math.max(0, Math.min(dt, now - t.lastEventAt));

@@ -162,6 +162,7 @@ function jobOpts(config, run, { fresh = false } = {}) {
  * failoverOrder  the agents a chat fails over to, in order (every agent once)
  * strainHold     while the Mac is strained by workers, their orchestrator's,
  *                relay's and the harness's new turns wait (server/jobs.js `strainWaits`)
+ * laneSlots      how many heavy commands (`bridge lane`, server/lane.js) run at once, 1 to 8
  */
 const DEFAULT_HARNESS = {
   autoArchiveDays: 1, autoArchiveCleanup: false, policy: {},
@@ -171,6 +172,7 @@ const DEFAULT_HARNESS = {
   suggest: true, paseoEnabled: true,
   failover: false, failoverOrder: ["claude", "cursor", "codex", "devin"],
   strainHold: true,
+  laneSlots: 2,
 };
 const MCP_ROLES = ["orchestrator", "worker"];
 
@@ -206,6 +208,8 @@ function sanitizeHarness(patch, base) {
   // The team Share starts on for an artifact not shared yet (Settings › Feeds › Vercel): a Vercel team's slug, "" for your own.
   if (patch.artifactTeam != null && /^([a-z0-9][a-z0-9-]{0,63})?$/.test(String(patch.artifactTeam))) out.artifactTeam = String(patch.artifactTeam);
   if (Number.isFinite(Number(patch.mcpWaitSec)) && patch.mcpWaitSec !== "") out.mcpWaitSec = int(patch.mcpWaitSec, 0, 120);
+  // Settings › General › Heavy commands: how many run at once (server/lane.js).
+  if (Number.isFinite(Number(patch.laneSlots)) && patch.laneSlots !== "") out.laneSlots = int(patch.laneSlots, 1, 8);
   // Settings › Agents › Update automatically (server/upgrades.js).
   if (patch.agentUpdates != null) out.agentUpdates = Boolean(patch.agentUpdates);
   // Settings › General › Prompt suggestions.

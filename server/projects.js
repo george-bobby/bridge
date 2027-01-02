@@ -25,7 +25,9 @@
  * An agent "" = Settings' default, a model "" = that agent's own
  * (store.jobOpts). `failover` (stored only when set) overrides Settings'
  * failover for its chats other than the orchestrator (server/failover.js):
- * null in what the API returns when it follows Settings.
+ * null in what the API returns when it follows Settings. `heavy` (stored only
+ * when set) is the commands its sessions run only through the heavy lane
+ * (`bridge lane`, server/lane.js; the guard refuses them outside it): [] by default.
  */
 
 const fs = require("fs");
@@ -77,7 +79,7 @@ function rootDir() {
 const rootProject = () => {
   const r = rootPrefs();
   // The demo's fictional team shows a fictional folder until one is picked, never this Mac's home.
-  return { id: DEFAULT, name: r.name || "Default", path: env.demo && !r.path ? "/Users/you/Development" : rootDir(), root: true, auto: automation(r.auto), relay: r.relay === true, reports: r.reports !== false, failover: failoverOf(r), agents: agentsOf(r.agents), mcp: r.mcp || {}, ...(r.github ? { github: r.github } : {}), ...(r.linear ? { linear: r.linear } : {}) };
+  return { id: DEFAULT, name: r.name || "Default", path: env.demo && !r.path ? "/Users/you/Development" : rootDir(), root: true, auto: automation(r.auto), relay: r.relay === true, reports: r.reports !== false, failover: failoverOf(r), agents: agentsOf(r.agents), mcp: r.mcp || {}, heavy: r.heavy || [], ...(r.github ? { github: r.github } : {}), ...(r.linear ? { linear: r.linear } : {}) };
 };
 
 const AGENTS = ["claude", "codex", "cursor", "devin"];
@@ -185,6 +187,20 @@ function applyFailover(target, patch) {
 }
 
 /**
+ * The project's heavy commands, one per line or as a list: each is words a
+ * command must match (a last `*` takes any arguments after them), at most 20
+ * of 200 characters. Empty clears it. Applied in place to the stored object.
+ */
+function applyHeavy(target, patch) {
+  if (patch.heavy === undefined) return;
+  const raw = Array.isArray(patch.heavy) ? patch.heavy : String(patch.heavy || "").split("\n");
+  const list = [...new Set(raw.map((x) => String(x).trim().replace(/\s+/g, " ")).filter(Boolean))];
+  if (list.length > 20 || list.some((x) => x.length > 200)) throw new Error("heavy is at most 20 commands of 200 characters");
+  if (list.length) target.heavy = list;
+  else delete target.heavy;
+}
+
+/**
  * A project's GitHub account ({login, host, name, email}: the route checks it
  * with gh and fills the commit identity) and Linear team key ("WEB"). Empty
  * clears either; "none" takes the project off Linear entirely (no tickets).
@@ -234,6 +250,7 @@ function updateRoot(patch) {
   applyAgents(next, patch);
   applyMcp(next, patch);
   applyIdentity(next, patch);
+  applyHeavy(next, patch);
   if (patch.path !== undefined) {
     const dir = expand(patch.path);
     if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error(`not a folder: ${dir}`);
@@ -260,7 +277,7 @@ const write = (all) => writeJson(FILE, all);
 
 const folders = () => read().map((p) => `${p.id}\t${p.path}\t${p.linear === "none" ? "off" : ""}`).join("\n");
 
-const withAuto = (p) => ({ ...p, worktrees: worktrees(p), auto: automation(p.auto), relay: p.relay === true, reports: p.reports !== false, failover: failoverOf(p), agents: agentsOf(p.agents), mcp: p.mcp || {} });
+const withAuto = (p) => ({ ...p, worktrees: worktrees(p), auto: automation(p.auto), relay: p.relay === true, reports: p.reports !== false, failover: failoverOf(p), agents: agentsOf(p.agents), mcp: p.mcp || {}, heavy: p.heavy || [] });
 
 /** Default first, then every project: what the sidebar and pickers show. */
 const withRoot = () => [rootProject(), ...read().map(withAuto)];
@@ -295,6 +312,7 @@ function update(id, patch) {
   applyAgents(p, patch);
   applyMcp(p, patch);
   applyIdentity(p, patch);
+  applyHeavy(p, patch);
   if (patch.auto !== undefined) {
     const packed = packAuto(p.auto, patch.auto);
     if (packed) p.auto = packed;

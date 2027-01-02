@@ -38,6 +38,9 @@
  *   bridge rename <id> "<title>"
  *   bridge move <id> needs|progress|review|done|auto|pinned|unpinned   its status (auto: what its work says) or its pin
  *   bridge merge <id>                         merge its PR: relay on only, and only on green CI
+ *   bridge lane [--label "<l>"] -- <command> [args…]   run a heavy command (full test gate, release build) once one of
+ *                                            the Mac's lane slots is free: every session's queue up, so they don't swap; a single
+ *                                            argument runs in sh; exits with the command's code
  *
  * Free text (a message, answer, question, to-do, note, title) can be `-`: read
  * from stdin, as a heredoc does (`… - <<'EOF'`), or from `--file <f>`. Use it
@@ -203,8 +206,55 @@ function formatUsage(out) {
   });
 }
 
+/** Poll the lane every few seconds until a slot is ours, run the command, leave: a local call each time, no model call. */
+async function lane(argv) {
+  const cut = argv.indexOf("--");
+  if (cut < 0 || cut === argv.length - 1) die('lane [--label "<l>"] -- <command> [args…]');
+  const { flags } = parse(argv.slice(0, cut));
+  const task = flags.task || process.env.BRIDGE_TASK_ID;
+  if (!task) die("lane needs $BRIDGE_TASK_ID (set in harness sessions) or --task <id>");
+  const cmd = argv.slice(cut + 1);
+  const label = typeof flags.label === "string" ? flags.label : cmd.join(" ").slice(0, 200);
+  const at = `/api/tasks/${encodeURIComponent(task)}/lane`;
+  const every = Math.min(3000, Number(process.env.BRIDGE_TICK_MS) || 3000);
+  let child = null;
+  let s = (await call("POST", at, { op: "join", pid: process.pid, label, by: BY })).lane;
+  const leave = () => fetch(baseUrl() + at, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op: "leave", id: s.id, by: BY }) }).catch(() => {});
+  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+    process.on(sig, () => {
+      if (child) return void child.kill(sig);
+      leave().finally(() => process.exit(128 + require("os").constants.signals[sig]));
+    });
+  }
+  const waited = Date.now();
+  let said = -1;
+  while (s.state === "wait") {
+    if (s.ahead !== said) {
+      said = s.ahead;
+      const running = s.running.map((r) => `${r.task}: ${r.label}`).join("; ");
+      process.stderr.write(`bridge lane: waiting for a slot, ${s.ahead} ahead${running ? ` (running: ${running})` : ""}\n`);
+    }
+    await new Promise((r) => setTimeout(r, every));
+    s = (await call("POST", at, { op: "poll", id: s.id, by: BY })).lane;
+  }
+  if (s.state !== "run") die("lane: this command's place is gone from the queue; run it again");
+  if (Date.now() - waited > every) process.stderr.write(`bridge lane: slot taken after ${Math.round((Date.now() - waited) / 1000)}s\n`);
+  const { spawn } = require("child_process");
+  child = cmd.length === 1 ? spawn("/bin/sh", ["-c", cmd[0]], { stdio: "inherit" }) : spawn(cmd[0], cmd.slice(1), { stdio: "inherit" });
+  const code = await new Promise((resolve) => {
+    child.on("error", (e) => {
+      process.stderr.write(`bridge lane: ${e.message}\n`);
+      resolve(127);
+    });
+    child.on("exit", (c, sig) => resolve(c != null ? c : 128 + (require("os").constants.signals[sig] || 0)));
+  });
+  await leave();
+  process.exit(code);
+}
+
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
+  if (cmd === "lane") return lane(rest);
   const { flags, pos } = parse(rest);
 
   switch (cmd) {
