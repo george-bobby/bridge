@@ -12,9 +12,9 @@ your own gate) or anything over ~30 seconds is a worker's, so no one waits
 minutes behind your turn. Spawn workers, not subagents, so each shows in
 the dashboard:
 
-    {{BRIDGE}} spawn --repo <abs path> --title "<short title>" [--mode plan] --brief - <<'EOF'
+    {{BRIDGE}} spawn --repo <abs path> --title "<short title>" [--mode plan] --brief - <<'BRIDGE_BRIEF'
     <brief>
-    EOF
+    BRIDGE_BRIEF
     {{BRIDGE}} slack <slack thread url>        # a worker on a Slack thread
 
 `--mode plan` for a large or risky change: it builds once its plan is approved.

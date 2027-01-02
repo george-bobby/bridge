@@ -293,7 +293,7 @@ function checkBash(cmd, policy, branchAt = NO_BRANCH) {
   const vars = {};
   let cdDir = "";
   const text = heredocText(c);
-  for (const seg of segments(c)) {
+  for (const seg of segments(withoutBriefs(c))) {
     // `P=http://localhost:4420/api/x; curl -X POST $P/y`: remember the value so
     // the curl is judged by where it really goes, not as "a URL in a variable".
     const a = /^(?:export\s+)?([A-Za-z_]\w*)=(?:"([^"]*)"|'([^']*)'|(\S*))$/.exec(seg);
@@ -435,6 +435,25 @@ function heredocText(c) {
     for (i++; i < lines.length && (h[1] ? lines[i].trim() : lines[i]) !== h[3]; i++) if (!shell) for (const sg of segments(lines[i])) out.add(sg);
   }
   return out;
+}
+
+const BRIDGE_BIN = path.join(__dirname, "..", "bin", "bridge");
+
+/**
+ * The command line without the bodies of quoted heredocs (`<<'X'`: nothing
+ * expands) that go straight to bin/bridge on their own (`spawn --brief -`,
+ * nothing after on the line): a brief is text, whatever commands it quotes.
+ */
+function withoutBriefs(c) {
+  const lines = String(c).split("\n");
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    out.push(lines[i]);
+    const h = /<<(-?)\s*(['"])([A-Za-z_][\w.-]*)\2\s*$/.exec(lines[i]);
+    if (!h || path.resolve(tokens(lines[i].slice(0, h.index).split(/[;&|(]/).pop())[0] || "/") !== BRIDGE_BIN) continue;
+    while (i + 1 < lines.length && (h[1] ? lines[i + 1].trim() : lines[i + 1]) !== h[3]) i++;
+  }
+  return out.join("\n");
 }
 
 /** `$NAME`/`${NAME}` replaced from assignments seen earlier on the line; unknown ones stay. */

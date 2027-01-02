@@ -105,7 +105,7 @@ test("only an orchestrator with adaptive workers gets their terse delegation rul
 
 test("the orchestrator sends a brief on stdin: the guard keeps it out of the data folder", () => {
   const prompt = jobs.systemPrompt({ runId: "orchestrator", kind: "orchestrator", project: "default" }, store.readConfig());
-  assert.match(prompt, /spawn --repo .* --brief - <<'EOF'\n/);
+  assert.match(prompt, /spawn --repo .* --brief - <<'BRIDGE_BRIEF'\n/);
   assert.ok(!prompt.includes(`${process.env.BRIDGE_DATA_DIR}/briefs`) && !prompt.includes("--brief-file"), "no file to write first");
 });
 
